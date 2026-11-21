@@ -11,7 +11,8 @@
 - **重建不丢失**：已把 17 条 OPC 分类写入生成器的 `meta.example.json`（`meta keys 26`，备份 `meta.example.json.bak`），使后续 `build-catalog.mjs ... --meta meta.example.json` 重跑仍保留该标签。
 - **命中条目（17）**：agentic-opc-workflow、validate-idea、mvp、first-customers、founder-review、pricing、unit-economics、cash-flow、margin-analysis、financial-plan、month-end-close、tax-preparation、invoice-chase、invoice-verify、grow-sustainably、target-positioning、market-researcher。
 - **回滚锚点**：`/data/dsh/agents/skills-catalog/catalog.json.bak`（`mv catalog.json.bak catalog.json`）；`meta.example.json.bak`。
-- **未执行**：① 线上 UI 浏览器复核——`https://dsh.10ge.cn/` 需管理员分配的账号登录，未尝试猜测凭据，故仅完成数据/接口层验证（登录后重新核对分类栏即可）；② `git commit` / `git push`（需授权）；③ 未改仓库任何源码（分类栏已数据驱动）。
+- **提交与推送（已执行）**：`9c3efd0bba`（2 文件 +78，`docs/**` 以 `git add -f` 入库）；`git push fork main` 与 `git push mygitee main` 均成功（`8252d7cbe0..9c3efd0bba`）。`origin`/`github` 为 `no_push`，沿用既有「只推 fork + mygitee」约定。
+- **未执行**：① 线上 UI 截图级复核——两次交付浏览器登录均未取得有效会话（现存的 `AdminToken` JWT `exp=2026-09-20` 已过期约两月），`https://dsh.10ge.cn/` 持续 302 → `/login`；未尝试猜测凭据。**替代证据**：以线上实时接口 `POST /api/workdsh-skills {"endpoint":"catalog"}` 取得 `status=ready`、`entries=117`、`categories` 含 `OPC·一人公司`、命中 17 条，而分类栏直接渲染该响应的 `categories` 字段（与本地同一段代码、同一字段），故接口通过即等价于分类栏数据就绪；取得有效登录后仅需一次点击复核。② 未改仓库任何源码（分类栏已数据驱动）。
 
 ## 2026-11-22：线上 dsh.10ge.cn 补装两项第一方缺口插件（drive α.9 + assistant α.1，PASS）
 
