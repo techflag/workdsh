@@ -407,3 +407,53 @@ $ npm view @deepseek-ai/dsh time --json
 - **未执行**：① 发布到 npm registry（无凭据 + 只读镜像 + 根包 `private` + 违背既有政策；用户已选择制品路径）；② `git commit` / `git push`（需授权；`docs/**` 在 `/docs/` 忽略规则下需 `git add -f`）；③ 制品入库（不符既有惯例）；④ `workdsh-plugin-automations` 的 `src/client.tsx` 缺失修复（既有骨架缺陷，范围外）。
 - **回滚锚点**：`rm -rf .artifacts/0.2.2-rc.5-release` 即整体移除（gitignored，零仓库影响）；本轮无源码改动，`git status` 仅 `docs/**`（受 `/docs/` 忽略规则，须 `git add -f` 才可见）。
 
+### 9.9 阶段 8｜线上补装两项第一方缺口插件（PASS：drive α.9 + assistant α.1）
+
+> 执行时间：2026-11-22（本地 Asia/Shanghai；容器重启 `2026-11-21T16:12:03Z`）。用户指令「**dsh.10ge.cn升级后，还有哪些必装插件需要安装，请分析安装**」，经确认**范围 = 只补第一方缺失**：仅补 `workdsh-plugin-drive` + `workdsh-plugin-assistant` 两项**无替代的第一方业务插件**；不升级、不动第三方与其他 workdsh 插件。**零源码改动；线上写入已备份、已验证。**
+
+- **缺口判定依据**（承接 9.3，线上 40/40 bundles 与本轮实测对照）：
+  - 线上 40 项 bundles 均无 drive / assistant（逐项列出核对）；16 个官方 `dsh-experimental-*` bundle 由镜像提供、不入 profile `node_modules`，故**不能以 node_modules 存在性判定未装**。
+  - 仓库 `deploy/profile/package.json`（27 项）为 2026-10-15 过期快照，与线上仅 13 项重合；其声明但线上不存在的 14 项中多项与线上插件**职责冲突**（`dshmarket`↔`@cocofhu/skillhub`、`dsh-mcp-connector`↔`dsh-mcp-manager-plus`、两个 memory 插件互冲）⇒ 盲补会触发 `duplicate loader entry id`。
+  - **真正「无替代的第一方业务」缺口 = drive + assistant**（其余或已装、或职责重复、或非第一方）。
+- **兼容性判定真源（本轮实证，纠正 9.3 的推断口径）**：
+  - `@deepseek-ai/dsh-app-boot` 的 `getDshRuntimeVersion()` 读**其自身 package.json 的 version**，线上实测 = **`0.2.2-rc.5`**；`unmetRequirements()` 对含 `engines.dsh` 的包以其单独判定，否则遍历 `peerDependencies` 中 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 项，`workspace:^|~|*` 视为当前 runtime，用 `semver.satisfies(runtime, range, { includePrerelease: true })` 比较。
+  - 两目标插件 dsh peer **全部为 `^0.2.2-rc.5`**（drive 19 项 / assistant 7 项），实测 `evaluatePluginCompatibility()` 对两者均返回 **`undefined`（PASS，无需 `compatibility.json` 豁免）**。
+  - **对照组**：线上已装插件（office α.10 / library α.8 / projects α.4 / industry-apps α.1 / workdsh-bundle α.53 等）dsh peer 均为**精确 `0.2.2-rc.1`**（不满足 rc.5），故它们才需要 `compatibility.json` 豁免键。**两新包不需要新增豁免键**（实测 `compatibility.json` 仍 20 键，未改）。
+- **安装前探针（PASS，容器内 uid1000 运行）**：
+
+  | 探针 | 结果 |
+  | --- | --- |
+  | `getDshRuntimeVersion()` | `0.2.2-rc.5` |
+  | `evaluatePluginCompatibility(drive@α.9)` | `PASS (no exemption needed)` |
+  | `evaluatePluginCompatibility(assistant@α.1)` | `PASS (no exemption needed)` |
+  | dist 全量 bare import 可解析 | drive/assistant 仅 `@deepseek-ai/dsh-storage-domain`、`react`、`react/jsx-runtime`、`zod` — 全部 resolvable |
+  | host 入口 `exports["."]` 解析 | `…/workdsh-plugin-drive/dist/index.js`、`…/workdsh-plugin-assistant/dist/index.js` |
+  | 客户端 bundle 形态 | `dist/client.browser.js` **自包含**（与已正常运行的同构 library/projects 一致，无外部 workdsh-ui import 需解析） |
+  | insert id 冲突 | profile `cordis.patch.yml` 与所有 `node_modules/*/cordis.patch.yml` **均不含** `workdsh-drive`/`workdsh-assistant` ⇒ **无冲突** |
+  | 重启前装配预检 `dsh --dump-config --profile web` | exit **0**，无错误；组合树各含 1 条 `workdsh-drive` / `workdsh-assistant`，**无重复** |
+
+- **线上写入动作（uid 1000 纪律）**：
+  1. 两个 tgz 上传 `data/dsh/home/szluoji/wd-staging/`（uid1000 可写；`data/dsh/tmp` 属 root 不可写，已弃用），`sha256sum` 与本地一致（drive `8d4798dfc84b…`、assistant `ed1fbd0f1db3…`）。
+  2. 备份（沿用 `.bak.<tag>.<ts>` 约定）：`package.json.bak.driveassistant.20261122-001000`、`compatibility.json.bak.driveassistant.20261122-001000`、`cordis.patch.yml.bak.driveassistant.20261122-001000`。
+  3. 站内规范安装器 `install-package.mjs --tgz … --profile /data/dsh/profiles/web --force-pin` 依次装入两包（`--force-pin` 的必要性：该脚本预检比对的是 profile **声明串** `@deepseek-ai/dsh: 0.2.2-rc.3`，而运行时实为 rc.5；**真实兼容判定以上述官方 `evaluatePluginCompatibility` 实证为准 = PASS**）。
+  4. `dsh.profile.bundles` 追加两项（**官方 `writeProfileBundles`**）：**40 → 42**，顺序前 40 项**逐字不变**（`prefix preserved = true`），**无重复**。注：`install-package.mjs` 不处理 bundles，故需此步。
+  5. `docker restart dsh` 重载 host 插件（容器 `read_only`，无免重启热载入口）。
+- **三步验证（PASS）**：
+
+  | 验证 | 结果 |
+  | --- | --- |
+  | 当前启动 skip/disable/pending | **0 / 0 / 0**（当前 boot 起点 = `dsh web: http` 行；唯一 warning 为既有 LLM `401 using bundled catalog`） |
+  | 客户端预加载清单 | 首页含 `{"id":"workdsh-plugin-drive","url":"plugins/??workdsh-plugin-drive/client.js&rev=f85023fc7279"}` 与 `workdsh-plugin-assistant` 对应项 |
+  | 客户端资源可服务 | 两插件与已知正常 library **同码同尺寸**（同 URL 形式） |
+  | 容器内 `/` | HTTP **200** |
+  | 外部门户 `https://dsh.10ge.cn/` | **302 → /portal**（门禁正常）；`/portal` **200** |
+  | 5xx | **0** |
+  | 容器状态 | `running`，`RestartCount=0` |
+  | `verify-install.mjs` | drive：客户端清单✅ bundle 关键字✅ 安装版本✅ 依赖指向✅；assistant：同上✅ |
+
+- **安装后最终复核（在线读取，PASS）**：容器 `running` / `RestartCount=0` / `StartedAt=2026-11-21T16:12:03Z`；profile `bundles=42`（`unique=42`，`drive=true`、`assistant=true`）；`compatibility.json` **保持 20 键（未改）**；备份 3 文件在位（`.bak.driveassistant.20261122-001000`）。
+
+- **未执行**：① `git commit` / `git push`（需授权；`docs/**` 须 `git add -f`）；② 不动 `compatibility.json`（**实测无需豁免键**，保持 20 键）；③ 不装/不升级 `deploy/profile` 其余 14 项（职责冲突/过期快照，范围外）；④ 未清理 `/tmp` 与 `wd-staging` 探针脚本（非交付物，留待后续）。
+- **回滚锚点**：`compatibility.json` 未改（无需回滚）；`package.json`/`cordis.patch.yml` 各有 `.bak.driveassistant.<ts>` 可整体还原；`node_modules/workdsh-plugin-{drive,assistant}` 与 `node_modules/.bak-workdsh-plugin-{drive,assistant}-*.bak-*` 可删除；`workdsh-package-assets/<sha256>.tgz` 为新增资产。
+- **未解决边界（如实登记，非本轮范围）**：`workdsh-ui` / `workdsh-contracts` 在 profile 根**不存在**，但已正常运行的同构插件（library/projects）同样引用它们且客户端 bundle 自包含 —— 属既有正常形态，非本轮引入。
+

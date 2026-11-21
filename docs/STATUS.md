@@ -1,5 +1,33 @@
 # 当前进度
 
+## 2026-11-22：能力中心补「OPC·一人公司」分类（本地 PASS + 线上数据层 PASS，线上 UI 待登录复核）
+
+用户指令「**专家-技能-连接器中，缺少一个 opc 菜单，涉及 opc 技能菜单。**」。经确认**形态 = 技能市场分类标签**（在「技能」标签页分类栏新增标签，不新建插件、不新增能力 tab、不改左侧主导航）、**数据来源 = 两套都要**（本地技能目录 + 线上 dsh.10ge.cn 目录）。**已修复数据源；仓库代码零改动；未 commit / 未 push（待授权）。**
+
+- **根因（代码无缺）**：分类栏完全由数据驱动——[SkillsPanel.tsx](file:///Users/apple/Documents/AI-luoji/workdsh/packages/plugins/skills/src/client/SkillsPanel.tsx#L216-L217) 直接渲染 `catalog.categories`，而 [catalog.ts](file:///Users/apple/Documents/AI-luoji/workdsh/packages/plugins/skills/src/services/catalog.ts#L95) 第 95 行按**所有条目 categories 的并集**生成分类列表。故缺 OPC 菜单的直接原因是**两套数据源都没提供该分类**，与 UI 逻辑无关。曾一度改 SkillsPanel 做并集，确认 catalog.ts 已并集后**已回滚**，该文件与其余代码文件均保持原状。
+- **本地侧（PASS，浏览器实测）**：`node scripts/build-skill-catalog.mjs --source .artifacts/skill-marketplace --target ~/.agents/.workdsh-catalog` → 265 条目 / 12 分类 / 37.6 MiB，含 `OPC·一人公司`（33 条，来源 marketplace 的 `tags_zh`）。启动 `corepack pnpm preview` 后真机核查：分类栏 13 个标签 = 全部 / 生活服务 / 教育学习 / 商业运营 / 数据分析 / 效率工具 / 开发工具 / 办公协同 / 信息资讯 / **OPC·一人公司** / 内容创作 / 网站部署 / 投资理财；点击后「可安装 33」且卡片全部带该标签，过滤生效。
+- **前置修复（非本轮引入）**：`corepack pnpm preview` 因预览运行时仍是 `0.2.1-rc.3` 而拒绝启动（仓库已升 `0.2.2-rc.5`）；已执行 `corepack pnpm preview:install` 重建到 `0.2.2-rc.5` 后正常。
+- **线上侧（数据层 PASS，UI 未验）**：线上目录 `/data/dsh/agents/skills-catalog/catalog.json` 由容器内生成器从**目录名**映射分类、丢弃 `tags_zh`，故原无 OPC 分类。已备份 `catalog.json.bak` → 为 17 个一人公司主题条目补 `OPC·一人公司` 并加入顶层 `categories` → 线上接口 `POST /api/workdsh-skills {"endpoint":"catalog"}` 返回 `status=ready`、`entries=117`、`categories` 含 `OPC·一人公司`、命中 **17** 条。脚本与备份落盘于容器 `/data/dsh/home/szluoji/workdsh-skill-catalog/{add-opc-category.mjs,merge-opc-meta.mjs}`。
+- **重建不丢失**：已把 17 条 OPC 分类写入生成器的 `meta.example.json`（`meta keys 26`，备份 `meta.example.json.bak`），使后续 `build-catalog.mjs ... --meta meta.example.json` 重跑仍保留该标签。
+- **命中条目（17）**：agentic-opc-workflow、validate-idea、mvp、first-customers、founder-review、pricing、unit-economics、cash-flow、margin-analysis、financial-plan、month-end-close、tax-preparation、invoice-chase、invoice-verify、grow-sustainably、target-positioning、market-researcher。
+- **回滚锚点**：`/data/dsh/agents/skills-catalog/catalog.json.bak`（`mv catalog.json.bak catalog.json`）；`meta.example.json.bak`。
+- **未执行**：① 线上 UI 浏览器复核——`https://dsh.10ge.cn/` 需管理员分配的账号登录，未尝试猜测凭据，故仅完成数据/接口层验证（登录后重新核对分类栏即可）；② `git commit` / `git push`（需授权）；③ 未改仓库任何源码（分类栏已数据驱动）。
+
+## 2026-11-22：线上 dsh.10ge.cn 补装两项第一方缺口插件（drive α.9 + assistant α.1，PASS）
+
+> 执行日按本地时区 Asia/Shanghai 记（容器重启 `2026-11-21T16:12:03Z` = 本地 2026-11-22 00:12；备份时间戳 `20261122-001000`）。
+
+用户指令「**dsh.10ge.cn升级后，还有哪些必装插件需要安装，请分析安装**」。经确认**范围 = 只补第一方缺失**（仅补 `workdsh-plugin-drive` + `workdsh-plugin-assistant` 两项无替代的第一方业务插件；不升级、不动第三方与其他 workdsh 插件）。**已装入并验证；零源码改动；未 commit（待授权）。**
+
+- **缺口结论**：线上 40 项 bundles 无 drive / assistant；仓库 `deploy/profile`（27 项，2026-10-15 过期快照）其余 14 项中多项与线上插件**职责冲突**（`dshmarket`↔`@cocofhu/skillhub`、`dsh-mcp-connector`↔`dsh-mcp-manager-plus`、两个 memory 插件互冲），盲补会触发 `duplicate loader entry id` ⇒ **真正无替代的第一方缺口仅 drive + assistant**。
+- **兼容性实证（纠正 9.3 推断）**：判定真源 = `@deepseek-ai/dsh-app-boot` 自身 version（线上 `0.2.2-rc.5`），非 profile 声明串（rc.3）。两新包 dsh peer 全为 `^0.2.2-rc.5`，官方 `evaluatePluginCompatibility()` 对两者均返回 **`undefined`（PASS，无需豁免）**；`compatibility.json` **保持 20 键未改**（对照：已装的 office/library/projects 等 peer 为精确 `0.2.2-rc.1`，才是需要豁免键的）。
+- **写入动作**：备份 3 文件 → 站内 `install-package.mjs --force-pin` 装两包 → 官方 `writeProfileBundles` 追加 bundles（**40 → 42**，前 40 项逐字不变、无重复）→ `docker restart dsh`。重启**前**先跑 `dsh --dump-config --profile web` 装配预检 exit 0、无重复。
+- **三步验证（PASS）**：当前启动 **skip/disable/pending = 0/0/0**；首页客户端预加载清单含两插件；容器内 `/` **200**；外部门户 `https://dsh.10ge.cn/` **302 → /portal**、`/portal` **200**；5xx = **0**；容器 `running`、`RestartCount=0`；`verify-install.mjs` 客户端清单/bundle 关键字/安装版本/依赖指向全 ✅。
+- **安装后最终复核（PASS）**：容器 `running` / `RestartCount=0` / `StartedAt=2026-11-21T16:12:03Z`；profile `bundles=42`（`unique=42`，drive=true、assistant=true）；`compatibility.json` 保持 20 键未改；备份 3 文件在位。
+- **未执行**：`git commit`/`git push`（需授权；`docs/**` 须 `git add -f`）；不动 `compatibility.json`；不装 `deploy/profile` 其余 14 项（职责冲突/过期快照，范围外）；未清理 `wd-staging` 探针脚本（非交付物）。
+- **回滚锚点**：`package.json.bak.driveassistant.20261122-001000` / `cordis.patch.yml.bak.driveassistant.20261122-001000`（`compatibility.json` 未改）；新装包目录与 `workdsh-package-assets/<sha256>.tgz` 可移除。
+- **证据**：[dsh-0.2.2-rc.5-upgrade 第 9.9 节](evidence/dsh-0.2.2-rc.5-upgrade.md)。
+
 ## 2026-11-21：npm 发布按「打包制品」执行（21 个 workspace 成员）
 
 用户指令「**执行 npm 发布**」，经确认选择**发布方式 = 打包制品**（不发布到 npm registry，符合本项目既有政策与 `scripts/pack-project-release.mjs` 的 `packages are GitHub assets and are not published to the npm registry` 口径）、**范围 = 全部 workspace 包**。**已产出本地制品 `.artifacts/0.2.2-rc.5-release/`：21 个 `.tgz` + `SHA256SUMS`（21 行，全 OK）+ `release-manifest.json`（21 包）；`check:plan`/`check:versions` 双 PASS。未 commit / 未 push（待授权）。**
