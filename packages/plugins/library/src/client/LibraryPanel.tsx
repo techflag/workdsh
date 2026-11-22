@@ -1,21 +1,25 @@
 import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
-import type { LibraryAsset, LibraryAssetKind, LibraryDraft, LibraryOriginalPreviewInput, LibraryOriginalPreviewRegistry, LibrarySearchHit, LibraryTreeEntry } from 'workdsh-contracts/library';
+import type { LibraryAsset, LibraryAssetKind, LibraryDraft, LibraryEditorHandle, LibraryEditorRegistry, LibraryOriginalPreviewInput, LibraryOriginalPreviewRegistry, LibrarySearchHit, LibraryTreeEntry } from 'workdsh-contracts/library';
 import { Modal } from 'workdsh-ui';
 import type { LibraryClient } from './management.js';
 import { libraryCss } from './styles.js';
 
-type Props = PropsRuntime<'main'> & InjectFace<{ management: LibraryClient; previewRegistry: LibraryOriginalPreviewRegistry; toggleNavigation: () => void; startConversation: (entry: LibraryTreeEntry) => Promise<void> }>;
+type Props = PropsRuntime<'main'> & InjectFace<{ management: LibraryClient; previewRegistry: LibraryOriginalPreviewRegistry; editorRegistry: LibraryEditorRegistry; toggleNavigation: () => void; startConversation: (entry: LibraryTreeEntry) => Promise<void> }>;
+/** 在线编辑上限：整份文件进浏览器内存，保存时再复制一份用于写回。 */
+const MAX_EDIT_BYTES = 25 * 1024 * 1024;
+/** 资料库不自己解析文档：能在线编辑的种类由编辑类插件（Office）注册决定。 */
+const EDITABLE_KINDS = new Set<LibraryAssetKind>(['docx', 'xlsx', 'pptx']);
 type TreeRow = LibraryTreeEntry & { children?: TreeRow[] };
 type MenuState = { entry?: LibraryTreeEntry; x: number; y: number; create?: boolean; parentId?: string };
 type View = 'library' | 'search' | 'recent' | 'outputs';
 type FolderTarget = { id?: string; label: string };
 type ActionDialog = { kind: 'create-markdown' | 'create-text' | 'create-folder'; parentId?: string; value: string } | { kind: 'rename' | 'remove' | 'status'; entry: LibraryTreeEntry; value: string };
 
-const icon = (entry: LibraryTreeEntry) => entry.kind === 'folder' ? '📁' : entry.asset?.kind === 'pdf' ? 'PDF' : entry.asset?.kind === 'docx' ? 'W' : entry.asset?.kind === 'pptx' ? 'P' : entry.asset?.kind === 'html' ? '</>' : entry.asset?.kind === 'text' ? 'T' : 'M';
+const icon = (entry: LibraryTreeEntry) => entry.kind === 'folder' ? '📁' : entry.asset?.kind === 'pdf' ? 'PDF' : entry.asset?.kind === 'docx' ? 'W' : entry.asset?.kind === 'pptx' ? 'P' : entry.asset?.kind === 'xlsx' ? 'X' : entry.asset?.kind === 'html' ? '</>' : entry.asset?.kind === 'text' ? 'T' : 'M';
 
-export function LibraryPanel({ management, previewRegistry, toggleNavigation, startConversation }: Props) {
+export function LibraryPanel({ management, previewRegistry, editorRegistry, toggleNavigation, startConversation }: Props) {
   const [tree, setTree] = useState<readonly TreeRow[]>([]);
   const [selected, setSelected] = useState<LibraryTreeEntry>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -38,14 +42,52 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [writing, setWriting] = useState<'save' | 'exit' | null>(null);
+  const [saveNote, setSaveNote] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const uploadParent = useRef<string | undefined>(undefined);
   const officeHost = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<LibraryEditorHandle | null>(null);
+  const baseRef = useRef<{ revisionId: string; bytes: Uint8Array } | null>(null);
+  // 编辑能力由编辑类插件注入，可能晚于资料库加载：订阅注册表变更，按钮随能力出现。
+  const canEdit = React.useSyncExternalStore(
+    listener => editorRegistry.subscribe(listener),
+    () => selected?.asset?.status !== 'disabled' && Boolean(selected?.asset && EDITABLE_KINDS.has(selected.asset.kind) && editorRegistry.canEdit(selected.asset.kind)),
+    () => false,
+  );
 
   const clearOriginal = useCallback(() => setOriginalUrl(old => { if (old) URL.revokeObjectURL(old); return ''; }), []);
+  const closeEditor = useCallback(() => { editorRef.current?.dispose(); editorRef.current = null; baseRef.current = null; setEditing(false); setSaveNote(''); setSaveError(''); }, []);
   useEffect(() => () => { if (originalUrl) URL.revokeObjectURL(originalUrl); }, [originalUrl]);
+  useEffect(() => () => { editorRef.current?.dispose(); editorRef.current = null; baseRef.current = null; }, []);
   useEffect(() => { const close = () => setMenu(undefined); window.addEventListener('click', close); return () => window.removeEventListener('click', close); }, []);
-  useEffect(() => { if (!officePreview || !officeHost.current) return; let dispose: () => void = () => {}; let cancelled = false; void previewRegistry.mount(officeHost.current, officePreview).then(next => { if (cancelled) next(); else dispose = next; }).catch(cause => setError(cause instanceof Error ? cause.message : '原件预览失败。')); return () => { cancelled = true; dispose(); }; }, [officePreview, previewRegistry]);
+  // 预览只在非编辑态挂载：编辑容器与预览容器若共用 DOM 节点，命令式挂载的内容会串台。
+  useEffect(() => { if (editing || !officePreview || !officeHost.current) return; let dispose: () => void = () => {}; let cancelled = false; void previewRegistry.mount(officeHost.current, officePreview).then(next => { if (cancelled) next(); else dispose = next; }).catch(cause => setError(cause instanceof Error ? cause.message : '原件预览失败。')); return () => { cancelled = true; dispose(); }; }, [editing, officePreview, previewRegistry]);
+  // 编辑器挂载：只把字节与文件名交给编辑类插件，资料库自己不做文档解析。
+  useEffect(() => {
+    const base = baseRef.current;
+    if (!editing || !editorHost || !base || !selected?.asset) return undefined;
+    const target = editorHost;
+    const kind = selected.asset.kind;
+    let cancelled = false;
+    const mount = async () => {
+      try {
+        const handle = await editorRegistry.mount(target, { assetId: selected.asset!.id, revisionId: base.revisionId, name: selected.name, kind: kind as never, bytes: base.bytes });
+        if (cancelled) { handle.dispose(); target.replaceChildren(); return; }
+        editorRef.current = handle;
+      } catch (cause) {
+        if (cancelled) return;
+        setEditing(false);
+        setError(cause instanceof Error ? cause.message : '打开在线编辑失败。');
+      }
+    };
+    void mount();
+    return () => { cancelled = true; editorRef.current?.dispose(); editorRef.current = null; target.replaceChildren(); };
+  }, [editing, editorHost, editorRegistry, selected?.asset, selected?.name]);
 
   const loadTree = useCallback(async () => {
     const walk = async (parentId?: string): Promise<TreeRow[]> => Promise.all((await management.list(parentId)).map(async row => row.kind === 'folder' ? { ...row, children: await walk(row.id) } : row));
@@ -58,7 +100,7 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
   const allEntries = flatten(tree);
   const findById = (id: string) => allEntries.find(row => row.id === id);
   const open = async (entry: LibraryTreeEntry) => {
-    setMenu(undefined); setError(''); setNotice(''); setDraft(undefined); setOfficePreview(undefined); setHtmlPreview(''); clearOriginal();
+    setMenu(undefined); setError(''); setNotice(''); setDraft(undefined); setOfficePreview(undefined); setHtmlPreview(''); clearOriginal(); closeEditor();
     if (entry.kind === 'folder') { setExpanded(old => { const next = new Set(old); next.has(entry.id) ? next.delete(entry.id) : next.add(entry.id); return next; }); return; }
     setSelected(entry); setView('library'); setContent('');
     if (entry.asset?.status === 'disabled') return;
@@ -67,7 +109,12 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
       if (entry.revision?.conversionStatus === 'ready') setContent(await management.readText(entry.asset!.id, revisionId));
       if (entry.asset?.kind === 'pdf') { const bytes = await management.readOriginal(entry.asset.id, revisionId); setOriginalUrl(URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }))); }
       if (entry.asset?.kind === 'html') { const bytes = await management.readOriginal(entry.asset.id, revisionId); setHtmlPreview(new TextDecoder().decode(bytes)); }
-      if ((entry.asset?.kind === 'docx' || entry.asset?.kind === 'pptx') && previewRegistry.canOpen(entry.asset.kind)) { const bytes = await management.readOriginal(entry.asset.id, revisionId); setOfficePreview({ name: entry.name, kind: entry.asset.kind, bytes }); }
+      if ((entry.asset?.kind === 'docx' || entry.asset?.kind === 'pptx' || entry.asset?.kind === 'xlsx') && previewRegistry.canOpen(entry.asset.kind)) {
+        const bytes = await management.readOriginal(entry.asset.id, revisionId);
+        setOfficePreview({ name: entry.name, kind: entry.asset.kind, bytes });
+        // 在线编辑需要同一份当前修订字节作为基线；修订号由 Host 权威返回，客户端不猜。
+        if (entry.revision && EDITABLE_KINDS.has(entry.asset.kind) && bytes.length <= MAX_EDIT_BYTES) baseRef.current = { revisionId: entry.revision.id, bytes };
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : '读取资料失败。'); }
   };
   const runSearch = async (nextView: View = 'search', nextQuery = query) => {
@@ -87,6 +134,43 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
   const beginEdit = async () => { if (!selected?.asset) return; try { const next = await management.createDraft(selected.asset.id, selected.revision?.id); setDraft(next); setDraftContent(next.content); } catch (cause) { setError(cause instanceof Error ? cause.message : '创建草稿失败。'); } };
   const publishDraft = async () => { if (!draft) return; try { const saved = draftContent === draft.content ? draft : await management.updateDraft(draft.id, draftContent, draft.revision); const next = await management.publishDraft(saved.id, saved.revision); setSelected(next); setContent(draftContent); setDraft(undefined); await loadTree(); } catch (cause) { setError(cause instanceof Error ? cause.message : '发布失败。'); } };
   const downloadOriginal = async () => { if (!selected?.asset) return; try { const bytes = await management.readOriginal(selected.asset.id, selected.revision?.id); const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: selected.asset.mediaType })); const link = document.createElement('a'); link.href = url; link.download = selected.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (cause) { setError(cause instanceof Error ? cause.message : '读取原件失败。'); } };
+  // 进入在线编辑：确保当前修订字节已就绪，编辑器挂载交给注入的编辑类插件。
+  const beginOnlineEdit = async () => {
+    if (!selected?.asset || opening) return;
+    setError(''); setSaveError(''); setSaveNote(''); setOpening(true);
+    try {
+      if (!baseRef.current) {
+        const revisionId = selected.revision?.id;
+        if (!revisionId) throw new Error('该资料没有可编辑的当前修订。');
+        const bytes = await management.readOriginal(selected.asset.id, revisionId);
+        if (bytes.length > MAX_EDIT_BYTES) throw new Error('文件超过 25 MB，暂不支持在线编辑，请下载后修改再上传。');
+        baseRef.current = { revisionId, bytes };
+      }
+      setEditing(true);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '打开在线编辑失败。'); }
+    finally { setOpening(false); }
+  };
+  // 保存：编辑器交回新字节，资料库按授权与修订冲突检测追加一条新修订，成功后推进编辑器基线。
+  const saveOnlineEdit = async () => {
+    const handle = editorRef.current, base = baseRef.current;
+    if (!handle || !base || !selected?.asset || writing) return;
+    setWriting('save'); setSaveError(''); setSaveNote('');
+    try {
+      const bytes = await handle.save();
+      if (!bytes) { setSaveNote('没有需要保存的修改。'); return; }
+      const next = await management.appendRevision(selected.asset.id, bytes, base.revisionId, selected.asset.mediaType);
+      handle.acknowledge?.();
+      baseRef.current = { revisionId: next.revision?.id ?? base.revisionId, bytes };
+      setSelected(next);
+      setSaveNote(`已保存为第 ${next.revision?.number ?? ''} 版。`);
+      if (next.revision?.conversionStatus === 'ready') setContent(await management.readText(selected.asset.id, next.revision.id));
+      setOfficePreview(old => old ? { ...old, bytes } : old);
+      await loadTree();
+    } catch (cause) { setSaveError(cause instanceof Error ? cause.message : '保存失败。'); }
+    finally { setWriting(null); }
+  };
+  // 退出编辑：未保存的改动由用户明确放弃；不静默写回。
+  const exitOnlineEdit = () => { if (writing) return; closeEditor(); };
   const showMenu = (event: React.MouseEvent, state: Omit<MenuState, 'x' | 'y'>) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setMenu({ ...state, x: Math.min(rect.left, window.innerWidth - 210), y: rect.bottom + 5 }); };
   const submitDialog = async () => {
     if (!dialog) return;
@@ -111,10 +195,10 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
     {/* 窄视口下二级栏折叠（UI-DESIGN 第 9 节），开关用于收起官方全局导航让出宽度（与技能、专家、连接器一致）。
         开关必须留在折叠容器之外，否则会随二级栏一起消失。 */}
     <button className="wd-library-nav-toggle" onClick={toggleNavigation} aria-label="切换导航">☰</button>
-    <aside className="wd-library-sidebar"><header><h1>资料库</h1></header><nav className="wd-library-nav"><button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSelected(undefined); }}>⌕ <span>搜索</span></button><button className={view === 'recent' ? 'active' : ''} onClick={() => void runSearch('recent', '')}>◷ <span>最近</span></button><button className={view === 'outputs' ? 'active' : ''} onClick={() => void runSearch('outputs', '')}>▱ <span>本地产物</span></button></nav><div className="wd-library-section-title"><span>我的资料</span><button aria-label="新建或导入" onClick={event => showMenu(event, { create: true })}>＋</button></div><div className="wd-library-tree" onClick={() => setView('library')}><Tree rows={tree} /></div><footer>本地资料库 · 仅当前设备</footer><input ref={upload} className="wd-library-upload" type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.pptx" onChange={event => void files(event.currentTarget.files)} /></aside>
+    <aside className="wd-library-sidebar"><header><h1>资料库</h1></header><nav className="wd-library-nav"><button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSelected(undefined); }}>⌕ <span>搜索</span></button><button className={view === 'recent' ? 'active' : ''} onClick={() => void runSearch('recent', '')}>◷ <span>最近</span></button><button className={view === 'outputs' ? 'active' : ''} onClick={() => void runSearch('outputs', '')}>▱ <span>本地产物</span></button></nav><div className="wd-library-section-title"><span>我的资料</span><button aria-label="新建或导入" onClick={event => showMenu(event, { create: true })}>＋</button></div><div className="wd-library-tree" onClick={() => setView('library')}><Tree rows={tree} /></div><footer>本地资料库 · 仅当前设备</footer><input ref={upload} className="wd-library-upload" type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.pptx,.xlsx" onChange={event => void files(event.currentTarget.files)} /></aside>
     <main className="wd-library-content">{notice ? <div className="wd-library-toast success">{notice}</div> : null}{error ? <div className="wd-library-toast error">{error}</div> : null}
-      {selected ? <><header className="wd-library-document-header"><div><span>{entryPath(selected).replace(` / ${selected.name}`, '')}</span><b>/</b><strong>{selected.name}</strong>{selected.asset?.status === 'disabled' ? <em>已停用</em> : selected.revision?.conversionStatus === 'failed' ? <em>转换失败</em> : selected.revision?.conversionStatus === 'pending' ? <em>转换中</em> : null}</div><div className="wd-library-head-actions">{isEditable(selected) ? <button onClick={() => void beginEdit()}>编辑</button> : null}<button onClick={() => void downloadOriginal()}>下载</button><button onClick={event => showMenu(event, { entry: selected })}>•••</button></div></header><div className="wd-library-document-body" data-kind={selected.asset?.kind}>{selected.revision?.conversionStatus === 'failed' ? <div className="wd-library-conversion-warning">原件已安全保存，但检索文本转换失败，因此暂不可搜索。仍可预览或下载原件。</div> : null}{draft ? <div className="wd-library-editor"><div className="wd-library-editor-bar"><strong>编辑草稿</strong><span>发布后生成新的只读修订</span><button onClick={() => setDraft(undefined)}>取消</button><button className="primary" onClick={() => void publishDraft()}>发布新版本</button></div><div className="wd-library-diff"><section><b>当前修订</b><pre>{draft.content}</pre></section><section><b>草稿预览</b><pre>{draftContent}</pre></section></div><textarea aria-label="草稿内容" value={draftContent} onChange={event => setDraftContent(event.currentTarget.value)} /></div> : selected.asset?.status === 'disabled' ? <div className="wd-library-state">这份资料已停用。重新启用后才能查看或用于任务。</div> : originalUrl ? <iframe className="wd-library-pdf" title={selected.name} src={originalUrl} /> : htmlPreview ? <iframe className="wd-library-html" title={selected.name} sandbox="allow-scripts" srcDoc={isolatedHtml(htmlPreview)} /> : officePreview ? <div ref={officeHost} className="wd-library-office-preview" /> : <article className={`wd-library-original ${selected.asset?.kind ?? ''}`}><div className="wd-library-meta">修订 {selected.revision?.number ?? 1} · {selected.asset?.kind === 'docx' || selected.asset?.kind === 'pptx' ? 'Office 原始预览不可用，显示检索文本' : '原始内容'}</div>{selected.asset?.kind === 'markdown' ? <MarkdownDocument content={content} /> : <pre>{content}</pre>}</article>}</div></>
-      : view === 'search' ? <div className="wd-library-list-view"><h2>搜索</h2><form onSubmit={event => { event.preventDefault(); void runSearch('search'); }}><input autoFocus value={query} onChange={event => setQuery(event.currentTarget.value)} placeholder="搜索资料名称和内容"/><button>搜索</button></form><div className="wd-library-filters"><select aria-label="资料类型" value={searchKind} onChange={event => setSearchKind(event.currentTarget.value as LibraryAssetKind | '')}><option value="">全部类型</option><option value="markdown">Markdown</option><option value="text">TXT</option><option value="html">HTML</option><option value="pdf">PDF</option><option value="docx">Word</option><option value="pptx">PowerPoint</option></select><select aria-label="资料来源" value={searchSource} onChange={event => setSearchSource(event.currentTarget.value as LibraryAsset['source'] | '')}><option value="">全部来源</option><option value="upload">上传导入</option><option value="created">新建资料</option><option value="task">本地产物</option></select><label>更新日期从 <input type="date" value={searchAfter} onChange={event => setSearchAfter(event.currentTarget.value)} /></label></div>{busy ? <div className="wd-library-state">正在搜索…</div> : <ResultList rows={resultEntries} hits={hits} open={open} />}</div>
+      {selected ? <><header className="wd-library-document-header"><div><span>{entryPath(selected).replace(` / ${selected.name}`, '')}</span><b>/</b><strong>{selected.name}</strong>{selected.asset?.status === 'disabled' ? <em>已停用</em> : selected.revision?.conversionStatus === 'failed' ? <em>转换失败</em> : selected.revision?.conversionStatus === 'pending' ? <em>转换中</em> : null}</div><div className="wd-library-head-actions">{isEditable(selected) ? <button onClick={() => void beginEdit()}>编辑</button> : null}{canEdit ? <button onClick={() => void beginOnlineEdit()} disabled={opening}>{opening ? '正在打开…' : '在线编辑'}</button> : null}{editing ? <><button className="primary" onClick={() => void saveOnlineEdit()} disabled={writing !== null}>{writing === 'save' ? '保存中…' : '保存到资料库'}</button><button onClick={exitOnlineEdit} disabled={writing !== null}>退出编辑</button></> : null}<button onClick={() => void downloadOriginal()}>下载</button><button onClick={event => showMenu(event, { entry: selected })}>•••</button></div></header><div className="wd-library-document-body" data-kind={selected.asset?.kind}>{selected.revision?.conversionStatus === 'failed' ? <div className="wd-library-conversion-warning">原件已安全保存，但检索文本转换失败，因此暂不可搜索。仍可预览或下载原件。</div> : null}{editing ? <div key="online-editor" className="wd-library-online-editor"><div className="wd-library-online-editor-status" role="status">{saveError ? <span className="error">{saveError}</span> : saveNote || `正在在线编辑「${selected.name}」；保存到资料库会生成新的只读修订。`}</div><div ref={setEditorHost} className="wd-library-online-editor-host" /></div> : draft ? <div key="draft-editor" className="wd-library-editor"><div className="wd-library-editor-bar"><strong>编辑草稿</strong><span>发布后生成新的只读修订</span><button onClick={() => setDraft(undefined)}>取消</button><button className="primary" onClick={() => void publishDraft()}>发布新版本</button></div><div className="wd-library-diff"><section><b>当前修订</b><pre>{draft.content}</pre></section><section><b>草稿预览</b><pre>{draftContent}</pre></section></div><textarea aria-label="草稿内容" value={draftContent} onChange={event => setDraftContent(event.currentTarget.value)} /></div> : selected.asset?.status === 'disabled' ? <div key="disabled" className="wd-library-state">这份资料已停用。重新启用后才能查看或用于任务。</div> : originalUrl ? <iframe key="pdf" className="wd-library-pdf" title={selected.name} src={originalUrl} /> : htmlPreview ? <iframe key="html" className="wd-library-html" title={selected.name} sandbox="allow-scripts" srcDoc={isolatedHtml(htmlPreview)} /> : officePreview ? <div key="office-preview" ref={officeHost} className="wd-library-office-preview" /> : <article key="original" className={`wd-library-original ${selected.asset?.kind ?? ''}`}><div className="wd-library-meta">修订 {selected.revision?.number ?? 1} · {selected.asset?.kind === 'docx' || selected.asset?.kind === 'pptx' ? 'Office 原始预览不可用，显示检索文本' : '原始内容'}</div>{selected.asset?.kind === 'markdown' ? <MarkdownDocument content={content} /> : <pre>{content}</pre>}</article>}</div></>
+      : view === 'search' ? <div className="wd-library-list-view"><h2>搜索</h2><form onSubmit={event => { event.preventDefault(); void runSearch('search'); }}><input autoFocus value={query} onChange={event => setQuery(event.currentTarget.value)} placeholder="搜索资料名称和内容"/><button>搜索</button></form><div className="wd-library-filters"><select aria-label="资料类型" value={searchKind} onChange={event => setSearchKind(event.currentTarget.value as LibraryAssetKind | '')}><option value="">全部类型</option><option value="markdown">Markdown</option><option value="text">TXT</option><option value="html">HTML</option><option value="pdf">PDF</option><option value="docx">Word</option><option value="pptx">PowerPoint</option><option value="xlsx">Excel</option></select><select aria-label="资料来源" value={searchSource} onChange={event => setSearchSource(event.currentTarget.value as LibraryAsset['source'] | '')}><option value="">全部来源</option><option value="upload">上传导入</option><option value="created">新建资料</option><option value="task">本地产物</option></select><label>更新日期从 <input type="date" value={searchAfter} onChange={event => setSearchAfter(event.currentTarget.value)} /></label></div>{busy ? <div className="wd-library-state">正在搜索…</div> : <ResultList rows={resultEntries} hits={hits} open={open} />}</div>
       : view === 'recent' || view === 'outputs' ? <div className="wd-library-list-view"><h2>{view === 'recent' ? '最近' : '本地产物'}</h2>{busy ? <div className="wd-library-state">正在读取…</div> : <ResultList rows={resultEntries} hits={hits} open={open} />}</div>
       : <div className="wd-library-welcome"><div className="wd-library-welcome-icon">▤</div><h2>我的资料</h2><p>从左侧选择资料，在这里查看原始内容。</p><button onClick={event => showMenu(event, { create: true })}>新建或导入资料</button></div>}
     </main>
@@ -126,7 +210,7 @@ export function LibraryPanel({ management, previewRegistry, toggleNavigation, st
 
 const isEditable = (entry?: LibraryTreeEntry) => entry?.asset?.status !== 'disabled' && (entry?.asset?.kind === 'markdown' || entry?.asset?.kind === 'text');
 function ResultList({ rows, hits, open }: { rows: readonly LibraryTreeEntry[]; hits: readonly LibrarySearchHit[]; open: (row: LibraryTreeEntry) => Promise<void> }) {
-  const typeName = { markdown: 'Markdown', text: 'TXT', html: 'HTML', pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint' } as const;
+  const typeName = { markdown: 'Markdown', text: 'TXT', html: 'HTML', pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', xlsx: 'Excel' } as const;
   return rows.length ? <div className="wd-library-results">{rows.map(row => { const hit = hits.find(value => value.nodeId === row.id); return <button key={row.id} onClick={() => void open(row)}><span className={`wd-library-kind kind-${row.asset?.kind ?? 'folder'}`}>{icon(row)}</span><span><strong>{row.name}</strong><small>{row.asset ? typeName[row.asset.kind] : '文件夹'} · {hit?.folderPath ?? '我的资料'} · 修订 {row.revision?.number ?? 1} · {row.revision?.conversionStatus === 'ready' ? '可搜索' : row.revision?.conversionStatus === 'failed' ? '转换失败' : '转换中'}</small><small>{row.asset?.source === 'task' ? '本地产物' : row.asset?.source === 'created' ? '新建资料' : '上传导入'} · {new Date(row.updatedAt).toLocaleString()}{hit?.location ? ` · ${hit.location}` : ''}</small>{hit?.excerpt ? <span className="wd-library-excerpt">{hit.excerpt}</span> : null}</span><i>›</i></button>; })}</div> : <div className="wd-library-state">没有找到资料。</div>;
 }
 

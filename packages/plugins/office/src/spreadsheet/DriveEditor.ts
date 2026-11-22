@@ -16,6 +16,38 @@ import { importSpreadsheet } from "./import-xlsx.js";
 import { spreadsheetXlsx } from "./xlsx.js";
 import { officeCss } from "../live/style.js";
 
+/**
+ * 资料库 XLSX 只读原件预览：同一 Univer 引擎，但锁定编辑、隐藏工具栏，
+ * 让资料库在没有编辑能力时也能展示表格内容。
+ */
+export async function mountSpreadsheetPreview(
+  target: HTMLElement,
+  input: { name: string; bytes: Uint8Array },
+): Promise<() => void> {
+  const imported = await importSpreadsheet(input.bytes, input.name);
+  const style = document.createElement("style");
+  style.textContent = officeCss + sheetsCss;
+  const mount = document.createElement("div");
+  mount.className = "workdsh-sheet-editor";
+  mount.dataset.testid = "office-spreadsheet-preview";
+  mount.style.cssText = "height:100%;min-height:0;min-width:0;overflow:hidden";
+  target.replaceChildren(style, mount);
+  let engine: ReturnType<typeof createUniver>;
+  try {
+    engine = createUniver({
+      locale: LocaleType.ZH_CN,
+      locales: { [LocaleType.ZH_CN]: mergeLocales(ZhCN) },
+      presets: [UniverSheetsCorePreset({ container: mount, ribbonType: "simple", formula: { initialFormulaComputing: 0 } })],
+    });
+  } catch (cause) {
+    target.replaceChildren();
+    throw new Error(`无法预览「${input.name}」：${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+  const workbook = engine.univerAPI.createWorkbook({ ...univerSnapshot(imported, "library-preview", input.name), locale: LocaleType.ZH_CN });
+  workbook.setEditable(false);
+  return () => { engine.univer.dispose(); target.replaceChildren(); };
+}
+
 export async function mountSpreadsheetEditor(
   target: HTMLElement,
   input: DriveEditorInput,

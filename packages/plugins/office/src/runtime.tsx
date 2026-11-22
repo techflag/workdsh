@@ -14,7 +14,7 @@ import { downloadPdf } from "./pdf/download.js";
 import { downloadHtml } from "./html/preview.js";
 import { documentDocx, downloadDocument } from "./live/docx.js";
 import { downloadSpreadsheet } from "./spreadsheet/xlsx.js";
-import { mountSpreadsheetEditor } from "./spreadsheet/DriveEditor.js";
+import { mountSpreadsheetEditor, mountSpreadsheetPreview } from "./spreadsheet/DriveEditor.js";
 import { createDocumentModel, createEditingCommands, readControls } from "./live/model.js";
 import { Toolbar } from "./live/Toolbar.js";
 import { createPresentationModel } from "./presentation/client-model.js";
@@ -39,7 +39,7 @@ import type {
   OfficeDocumentState,
   OfficeSnapshot,
 } from "workdsh-contracts/office";
-import type { LibraryOriginalPreviewInput } from "workdsh-contracts/library";
+import type { LibraryEditorHandle, LibraryEditorInput, LibraryOriginalPreviewInput } from "workdsh-contracts/library";
 import type { DriveEditorHandle, DriveEditorInput } from "workdsh-contracts/drive";
 
 export { OfficeDocument, CsvDocument, DocumentPage, createDocumentModel, createPresentationModel };
@@ -67,6 +67,7 @@ export async function mountOriginalPreview(
   input: LibraryOriginalPreviewInput,
 ): Promise<() => void> {
   target.replaceChildren();
+  if (input.kind === "xlsx") return mountSpreadsheetPreview(target, input);
   if (input.kind === "docx") {
     const style = document.createElement("style");
     style.textContent =
@@ -128,6 +129,23 @@ export async function mountDriveEditor(
   return mountDriveDocument(target, input);
 }
 
+/**
+ * 资料库在线编辑：资料库按资产种类（docx/xlsx/pptx）挂载同一个 sessionless 编辑器，
+ * 只把字节交给编辑器；保存写回仍由资料库按授权与修订冲突检测执行。
+ */
+export async function mountLibraryEditor(
+  target: HTMLElement,
+  input: LibraryEditorInput,
+): Promise<LibraryEditorHandle> {
+  // 编辑器只依赖 fileId/revisionId/name/bytes；资料库以 assetId 作为文档标识。
+  const adapter: DriveEditorInput = { fileId: input.assetId, revisionId: input.revisionId, name: input.name, bytes: input.bytes };
+  if (input.kind === "xlsx") return mountSpreadsheetEditor(target, adapter);
+  if (input.kind === "pptx") return mountDrivePresentation(target, adapter);
+  if (input.kind === "docx") return mountDriveDocument(target, adapter);
+  // 种类来自资料库的资产数据而非类型系统：未知种类必须报错，不能落到 DOCX 分支瞎猜。
+  throw new Error(`资料库尚不支持在线编辑「${input.kind}」原件。`);
+}
+
 /** The slice of `PowerPointViewerHandle` this bridge relies on (matching 3.16.5). */
 type PptxApi = {
   isDirty?: () => boolean;
@@ -182,7 +200,9 @@ async function mountDrivePresentation(
   // 解析完成后记录原始签名，作为「已保存」基线。
   let savedSignature: string | undefined;
   let pendingSignature: string | undefined;
-  void readyPptx(api)
+  // 解析完成后才可能产生用户修改，因此这里记录的签名就是「已保存」基线；
+  // save() 若早于基线到达（刚挂载就保存）必须先等它，否则会把原文件当成新修订导出。
+  const baseline = readyPptx(api)
     .then(current => {
       if (savedSignature === undefined && pendingSignature === undefined) savedSignature = pptxSignature(current);
     })
@@ -191,6 +211,7 @@ async function mountDrivePresentation(
   return {
     async save() {
       if (disposed) return undefined;
+      await baseline;
       const current = await readyPptx(api);
       if (!current.getContent)
         throw new Error("演示文稿编辑器尚未就绪或该版本不支持导出，无法保存。");

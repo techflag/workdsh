@@ -1,6 +1,6 @@
 import type { ActorContext, ResourceOwner } from './governance.js';
 
-export type LibraryAssetKind = 'markdown' | 'text' | 'pdf' | 'docx' | 'pptx' | 'html';
+export type LibraryAssetKind = 'markdown' | 'text' | 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'html';
 export type LibraryConversionStatus = 'ready' | 'pending' | 'failed';
 export type LibraryAssetStatus = 'active' | 'disabled';
 
@@ -69,6 +69,19 @@ export interface LibraryImportInput {
   readonly operationId: string;
 }
 
+/**
+ * 在线编辑写回：以 baseRevisionId 做乐观并发控制，只有基于当前修订的保存才会落成新修订。
+ * baseRevisionId 与资产 currentRevisionId 不一致时抛 `library/revision-conflict`。
+ * operationId 保证同一保存重试幂等；已发布修订不可原地改写，只追加。
+ */
+export interface LibraryAppendRevisionInput {
+  readonly assetId: string;
+  readonly bytes: Uint8Array;
+  readonly baseRevisionId: string;
+  readonly mediaType?: string;
+  readonly operationId: string;
+}
+
 export interface LibrarySearchHit {
   readonly assetId: string;
   readonly revisionId: string;
@@ -114,7 +127,7 @@ export interface LibraryDraft {
 
 export interface LibraryOriginalPreviewInput {
   readonly name: string;
-  readonly kind: Extract<LibraryAssetKind, 'docx' | 'pptx'>;
+  readonly kind: Extract<LibraryAssetKind, 'docx' | 'pptx' | 'xlsx'>;
   readonly bytes: Uint8Array;
 }
 
@@ -127,11 +140,50 @@ export interface LibraryOriginalPreviewRegistry {
   getRevision(): number;
 }
 
+/** 在线编辑器挂载输入：编辑器拿到原件字节与 revisionId，不直接接触资料库写服务。 */
+export interface LibraryEditorInput {
+  readonly assetId: string;
+  readonly revisionId: string;
+  readonly name: string;
+  readonly kind: Extract<LibraryAssetKind, 'docx' | 'pptx' | 'xlsx'>;
+  readonly bytes: Uint8Array;
+}
+
+/**
+ * 编辑器句柄：save 返回要写回的新字节（无改动返回 undefined）；dispose 释放挂载资源。
+ * acknowledge 只在资料库写回成功后回调，编辑器据此推进「已保存」基线；
+ * 未收到回调时保持保守（再次 save 仍导出字节），避免提交失败的重试被误判为无改动。
+ */
+export interface LibraryEditorHandle {
+  save(): Promise<Uint8Array | undefined>;
+  acknowledge?(): void;
+  dispose(): void;
+}
+
+export type LibraryEditorMount = (target: HTMLElement, input: LibraryEditorInput) => LibraryEditorHandle | Promise<LibraryEditorHandle>;
+
+/**
+ * Optional Client capability: 编辑类插件（如 Office）贡献在线编辑能力，资料库不 import 其内部实现。
+ * 保存仍由资料库按授权与 baseRevisionId 冲突检测执行。扩展名入参有无前导点均可。
+ */
+export interface LibraryEditorRegistry {
+  register(kinds: readonly LibraryEditorInput['kind'][], mount: LibraryEditorMount): () => void;
+  canEdit(kind: LibraryAssetKind): boolean;
+  mount(target: HTMLElement, input: LibraryEditorInput): Promise<LibraryEditorHandle>;
+  subscribe(listener: () => void): () => void;
+  getRevision(): number;
+}
+
 export interface LibraryService {
   space(actor: ActorContext, signal?: AbortSignal): Promise<LibrarySpace>;
   list(actor: ActorContext, parentId?: string, signal?: AbortSignal): Promise<readonly LibraryTreeEntry[]>;
   createFolder(actor: ActorContext, name: string, parentId?: string, signal?: AbortSignal): Promise<LibraryNode>;
   importAsset(actor: ActorContext, input: LibraryImportInput, signal?: AbortSignal): Promise<LibraryTreeEntry>;
+  /**
+   * 在既有资产上追加新修订（原件与派生内容不可变、修订号递增）。
+   * 供在线编辑写回使用；baseRevisionId 必须等于资产当前修订，否则 `library/revision-conflict`。
+   */
+  appendRevision(actor: ActorContext, input: LibraryAppendRevisionInput, signal?: AbortSignal): Promise<LibraryTreeEntry>;
   readText(actor: ActorContext, assetId: string, revisionId?: string, signal?: AbortSignal): Promise<string>;
   readOriginal(actor: ActorContext, assetId: string, revisionId?: string, signal?: AbortSignal): Promise<Uint8Array>;
   search(actor: ActorContext, query: string, filters?: LibrarySearchFilters, signal?: AbortSignal): Promise<readonly LibrarySearchHit[]>;

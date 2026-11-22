@@ -1,3 +1,12 @@
+# 0.1.0-alpha.5
+
+- 资料库支持对 DOCX / XLSX / PPTX 原件**在线编辑并保存回库**（对齐「客户资料库」在线编辑体验）：主导航「资料库」页针对可编辑 kind 显示「在线编辑 / 保存到资料库 / 退出编辑」，保存后由资料库生成**不可变新修订**（`revision.number + 1`），刷新后仍可见。编辑器由 Office 插件经公开注册表贡献，资料库不 import 其内部实现。
+- 公开契约新增：`LibraryAssetKind` 增 `xlsx`；`LibraryAppendRevisionInput`；编辑器桥 `LibraryEditorInput` / `LibraryEditorHandle`（含 `acknowledge?()`）/ `LibraryEditorMount` / `LibraryEditorRegistry`；`LibraryService.appendRevision(actor, input, signal?)`。写回沿用既有「修订不可变、只追加、乐观并发」模型：`operationId` 幂等（内容不符抛 `library/operation-conflict`）、`baseRevisionId` 必须等于当前修订（否则 `library/revision-conflict`），另有 `library/invalid-operation` / `library/file-size` / `library/quota-exceeded`。
+- 新增 `xlsx` 资产类型与确定性转换：`converters.ts` 用 jszip 读 `sharedStrings.xml` 与 `xl/worksheets/sheetN.xml`，输出「工作表 N + Markdown 表格」检索文本，空白表抛 `library/invalid-xlsx`；`extensionKinds` 增 `.xlsx`，`defaultMediaTypes` 增 xlsx MIME。
+- `appendRevision` 落盘采用临时目录 + 原子 rename 到 `objects/<assetId>/<revisionId>/`，写状态失败回滚目录；`remote/connection-api.ts` 新增 append-revision 端点（base64），客户端 `management.appendRevision` 配套。
+- 修复主导航资料库面板编辑分支因 React 复用同一 `div` 导致预览命令式子节点残留：预览/编辑/草稿分支各加 `key` 强制重建。
+- 公开契约兼容：既有导出与调用方签名不变，新增字段与接口均为可选/追加。
+
 # 0.1.0-alpha.4
 
 - 补全 `/api/workdsh-library` 的 `import` 分支：新增 `source`（白名单 `upload` / `task` / `created`）与 `sourceTaskId`（须为字符串）透传，使经 HTTP 接口导入的资料能按调用方声明归入「产出」（`sources: ['task']`）等视图。

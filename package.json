@@ -57,6 +57,7 @@
     "probe:subagent:activation-limit": "node scripts/probe-subagent-activation-limit.mjs",
     "test:library": "corepack pnpm --filter workdsh-plugin-library test",
     "probe:library": "node scripts/probe-library-release.mjs",
+    "probe:library:editor": "node scripts/probe-library-editor.mjs",
     "test:projects": "corepack pnpm --filter workdsh-plugin-projects test",
     "test:assistant": "corepack pnpm --filter workdsh-plugin-assistant test",
     "test:access": "corepack pnpm --filter workdsh-plugin-access test",

@@ -104,6 +104,51 @@ async function pptx(bytes: Uint8Array, signal?: AbortSignal): Promise<Conversion
   return { markdown: `${sections.join('\n\n')}\n`, locations, warnings: ['图片、图表、动画和空间布局未写入检索文本。'] };
 }
 
+const columnIndex = (reference: string): number => {
+  const letters = /^([A-Z]+)/i.exec(reference)?.[1]?.toUpperCase() ?? 'A';
+  let value = 0; for (const letter of letters) value = value * 26 + (letter.charCodeAt(0) - 64);
+  return value - 1;
+};
+/** 电子表格文本用 `<t>`（共享字符串与内联字符串），拼音注音放在 `<rPh>` 里必须剔除。 */
+const sheetText = (xml: string): string => [...xml.replace(/<rPh(?:\s[^>]*)?>[\s\S]*?<\/rPh>/g, '').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
+  .map(match => decodeXml(match[1] ?? '')).join('').trim();
+
+async function xlsx(bytes: Uint8Array, signal?: AbortSignal): Promise<ConversionResult> {
+  const zip = await safeZip(bytes, signal);
+  const shared = await zip.file('xl/sharedStrings.xml')?.async('text');
+  const sharedStrings = shared ? [...shared.matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g)].map(match => sheetText(match[1] ?? '')) : [];
+  const sheets = Object.keys(zip.files).filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
+    .sort((left, right) => Number(left.match(/\d+/)?.[0]) - Number(right.match(/\d+/)?.[0]));
+  if (!sheets.length) throw new Error('library/invalid-xlsx');
+  const sections: string[] = []; const locations: ConversionResult['locations'][number][] = [];
+  for (let index = 0; index < sheets.length; index += 1) {
+    checkSignal(signal);
+    const xml = await zip.file(sheets[index]!)!.async('text');
+    const rows: string[][] = [];
+    for (const rowMatch of xml.matchAll(/<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g)) {
+      const values: string[] = [];
+      for (const cell of (rowMatch[1] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+        const attributes = cell[1] ?? ''; const body = cell[2] ?? '';
+        const reference = /r="([A-Z]+\d+)"/i.exec(attributes)?.[1] ?? '';
+        const type = /t="([^"]+)"/i.exec(attributes)?.[1];
+        let value = '';
+        if (type === 's') { const sharedIndex = Number(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1]); value = sharedStrings[sharedIndex] ?? ''; }
+        else if (type === 'inlineStr' || type === 'str') value = sheetText(body);
+        else value = decodeXml(/<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '').trim();
+        if (value) values[reference ? columnIndex(reference) : values.length] = value.replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+      }
+      if (values.some((value) => value !== undefined && value !== '')) rows.push([...values].map(value => value ?? ''));
+    }
+    if (!rows.length) continue;
+    const width = Math.max(...rows.map(row => row.length));
+    const normalized = rows.map(row => [...row, ...Array(Math.max(0, width - row.length)).fill('')]);
+    sections.push([`## 工作表 ${index + 1}`, '', `| ${normalized[0]!.join(' | ')} |`, `| ${Array(width).fill('---').join(' | ')} |`, ...normalized.slice(1).map(row => `| ${row.join(' | ')} |`)].join('\n'));
+    locations.push({ kind: 'page', index: index + 1, label: `工作表 ${index + 1}` });
+  }
+  if (!sections.length) throw new Error('library/invalid-xlsx');
+  return { markdown: `${sections.join('\n\n')}\n`, locations, warnings: ['公式结果以缓存值写入检索文本；图表、批注和嵌入对象未写入。'] };
+}
+
 async function pdf(bytes: Uint8Array, signal?: AbortSignal): Promise<ConversionResult> {
   checkSignal(signal);
   if (new TextDecoder('ascii').decode(bytes.subarray(0, 5)) !== '%PDF-') throw new Error('library/invalid-pdf');
@@ -129,6 +174,7 @@ export async function convertToMarkdown(kind: LibraryAssetKind, bytes: Uint8Arra
     catch { throw new Error('library/invalid-text'); }
   }
   if (kind === 'docx') return docx(bytes, signal);
+  if (kind === 'xlsx') return xlsx(bytes, signal);
   if (kind === 'pptx') return pptx(bytes, signal);
   if (kind === 'html') return html(bytes);
   return pdf(bytes, signal);

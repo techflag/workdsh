@@ -1,3 +1,13 @@
+## 0.1.0-alpha.13
+
+为资料库提供在线编辑能力（未发布）。证据见 [library-alpha1](../../../docs/evidence/library-alpha1.md) 2026-11-22 节。
+
+- 新增 sessionless `mountLibraryEditor(target, input): Promise<LibraryEditorHandle>`，按 kind 分派：`xlsx`→`mountSpreadsheetEditor`、`pptx`→`mountDrivePresentation`、`docx`→`mountDriveDocument`；未知 kind 显式抛错（如 `pdf` → 「资料库尚不支持在线编辑「pdf」原件。」），不再静默落到 docx 分支。
+- `client.tsx` 经 `ctx.inject(['workdshLibraryEditors'])` + `ctx.effect` 注册 `['docx','pptx','xlsx']`（`--word-only` 仍只注册 `['docx']`），随插件生命周期自动撤销；Office 只产出字节，写入与授权由资料库负责。
+- `mountDrivePresentation` 修复 pptx 保存竞态：把「记录已保存签名」的基线 promise 提取为 `baseline`，`save()` 首行 `await baseline`，刚挂载即保存不再误判为无改动。
+- `mountSpreadsheetEditor` 容器补 `data-testid="office-spreadsheet"`，供编辑器探针定位。
+- 保存契约不变：未编辑时 `save()` 返回 `undefined`、`acknowledge()` 推进已保存基线、`dispose()` 释放挂载资源。
+
 ## 0.1.0-alpha.12
 
 修复网盘 DOCX 在线编辑只有正文、没有格式工具栏的问题（未发布）。证据见 [drive-plugin-alpha7](../../../docs/evidence/drive-plugin-alpha7.md) 8.13。

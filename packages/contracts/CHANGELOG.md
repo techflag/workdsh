@@ -1,3 +1,9 @@
+# 0.1.0-alpha.14 — 2026-11-22
+
+- 资料库在线编辑写回契约：`LibraryAssetKind` 增 `xlsx`；新增 `LibraryAppendRevisionInput`（`assetId`/`bytes`/`baseRevisionId`/`operationId`/可选 `mediaType`）与 `LibraryService.appendRevision(actor, input, signal?)`，按 `baseRevisionId` 追加不可变修订、`operationId` 保证重试幂等。
+- 新增编辑器桥 `LibraryEditorInput` / `LibraryEditorHandle`（`save()` 无改动返回 `undefined`、可选 `acknowledge?()`、`dispose()`）/ `LibraryEditorMount` / `LibraryEditorRegistry`：编辑类插件（如 Office）按 kind 注册挂载能力，资料库不 import 其内部实现。
+- 纯追加变更，既有导出与签名不变。
+
 # 0.1.0-alpha.13 — 2026-10-25
 
 - `DriveEditorHandle` 新增可选 `acknowledge?(): void`：网盘写回成功后才回调，编辑器据此推进「已保存」基线；未回调时编辑器保持保守，避免提交失败的重试被误判为无改动。纯可选新增，既有实现与调用方无需改动。

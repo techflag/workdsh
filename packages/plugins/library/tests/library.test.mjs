@@ -45,6 +45,13 @@ async function pdfBytes(text) {
   return new Uint8Array(await document.save());
 }
 
+async function xlsxBytes(label) {
+  const zip = new JSZip();
+  zip.file('xl/sharedStrings.xml', `<sst xmlns="urn:s"><si><r><t>名称</t></r><rPh sb="0" eb="1"><t>拼音注音</t></rPh><r><t>（剔除）</t></r></si><si><t>${label}</t></si></sst>`);
+  zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="urn:s"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>数量</t></is></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>');
+  return new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
+}
+
 test('independent library plugin persists a tree, originals and searchable derived text across restart', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-library-test-'));
   const storageRoot = join(root, 'storage'); const libraryRoot = join(root, 'library'); let ctx;
@@ -134,6 +141,51 @@ test('independent library plugin persists a tree, originals and searchable deriv
     await ctx.workdshLibrary.remove(actor, roots[0].id);
     assert.equal((await ctx.workdshLibrary.list(actor)).length, 0);
     assert.equal((await ctx.workdshLibrary.search(actor, 'MarkdownAlpha')).length, 0);
+  } finally { if (ctx) await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('library imports xlsx originals, derives searchable sheets and appends immutable revisions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workdsh-library-xlsx-')); let ctx;
+  try {
+    ctx = await boot(join(root, 'storage'), join(root, 'library'));
+    const sheet = await ctx.workdshLibrary.importAsset(actor, { name: '报价表.xlsx', bytes: await xlsxBytes('唯一词 SheetHotel'), operationId: 'xlsx-import' });
+    assert.equal(sheet.asset.kind, 'xlsx');
+    assert.equal(sheet.asset.mediaType, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    assert.equal(sheet.revision.conversionStatus, 'ready');
+    const derived = await ctx.workdshLibrary.readText(actor, sheet.asset.id);
+    assert.match(derived, /名称/);
+    assert.match(derived, /数量/);
+    assert.match(derived, /42/);
+    assert.doesNotMatch(derived, /拼音注音/, 'phonetic annotations are stripped from shared strings');
+    const hit = (await ctx.workdshLibrary.search(actor, 'SheetHotel'))[0];
+    assert.equal(hit.name, '报价表.xlsx');
+    assert.match(hit.location, /工作表 1/);
+    assert.match(hit.excerpt, /SheetHotel|数量/);
+    await assert.rejects(ctx.workdshLibrary.importAsset(actor, { name: '伪装.xlsx', bytes: new TextEncoder().encode('not a zip'), operationId: 'fake-xlsx' }), /library\/invalid-office-file/);
+    const noSheet = new JSZip(); noSheet.file('xl/sharedStrings.xml', '<sst xmlns="urn:s"/>');
+    await assert.rejects(ctx.workdshLibrary.importAsset(actor, { name: '空表.xlsx', bytes: new Uint8Array(await noSheet.generateAsync({ type: 'uint8array' })), operationId: 'xlsx-no-sheet' }), /library\/invalid-xlsx/);
+
+    const edited = await xlsxBytes('唯一词 SheetIndia');
+    const appended = await ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: edited, baseRevisionId: sheet.revision.id, operationId: 'xlsx-edit-1' });
+    assert.equal(appended.revision.number, 2);
+    assert.notEqual(appended.revision.id, sheet.revision.id);
+    assert.equal(appended.asset.currentRevisionId, appended.revision.id);
+    assert.deepEqual(await ctx.workdshLibrary.readOriginal(actor, sheet.asset.id, appended.revision.id), edited);
+    assert.equal((await ctx.workdshLibrary.search(actor, 'SheetHotel')).length, 0, 'the superseded text leaves the index');
+    assert.equal((await ctx.workdshLibrary.search(actor, 'SheetIndia')).length, 1);
+    assert.equal((await ctx.workdshLibrary.readText(actor, sheet.asset.id, sheet.revision.id)).includes('SheetHotel'), true, 'the superseded revision stays immutable and readable');
+    const replayed = await ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: edited, baseRevisionId: sheet.revision.id, operationId: 'xlsx-edit-1' });
+    assert.equal(replayed.revision.id, appended.revision.id, 'the same operationId and bytes replay the original receipt');
+    await assert.rejects(ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: await xlsxBytes('唯一词 SheetJuliet'), baseRevisionId: sheet.revision.id, operationId: 'xlsx-edit-1' }), /library\/operation-conflict/);
+    await assert.rejects(ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: await xlsxBytes('唯一词 SheetKilo'), baseRevisionId: sheet.revision.id, operationId: 'xlsx-edit-2' }), /library\/revision-conflict/, 'a stale base revision is rejected instead of silently overwriting');
+    await assert.rejects(ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: new Uint8Array(0), baseRevisionId: appended.revision.id, operationId: 'xlsx-edit-empty' }), /library\/file-size/);
+    await assert.rejects(ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: edited, baseRevisionId: appended.revision.id, operationId: '   ' }), /library\/invalid-operation/);
+    await ctx.workdshLibrary.setAssetStatus(actor, sheet.asset.id, 'disabled');
+    await assert.rejects(ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: edited, baseRevisionId: appended.revision.id, operationId: 'xlsx-edit-3' }), /library\/disabled/);
+    await ctx.workdshLibrary.setAssetStatus(actor, sheet.asset.id, 'active');
+    const broken = await ctx.workdshLibrary.appendRevision(actor, { assetId: sheet.asset.id, bytes: await xlsxBytes('唯一词 SheetLima'), baseRevisionId: appended.revision.id, operationId: 'xlsx-edit-4', mediaType: 'application/octet-stream' });
+    assert.equal(broken.asset.mediaType, 'application/octet-stream');
+    assert.equal(broken.revision.number, 3);
   } finally { if (ctx) await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 

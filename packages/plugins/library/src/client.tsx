@@ -19,10 +19,10 @@ import { Icon } from 'workdsh-ui';
 import { LibraryPanel } from './client/LibraryPanel.js';
 import { LibraryPicker } from './client/LibraryPicker.js';
 import { LibraryReferencePage } from './client/LibraryReferencePage.js';
-import { createLibraryPreviewRegistry } from './client/preview-registry.js';
-import type { LibraryOriginalPreviewRegistry } from 'workdsh-contracts/library';
+import { createLibraryPreviewRegistry, createLibraryEditorRegistry } from './client/preview-registry.js';
+import type { LibraryEditorRegistry, LibraryOriginalPreviewRegistry } from 'workdsh-contracts/library';
 
-declare module '@deepseek-ai/cordis' { interface Context { workdshLibraryPreview: LibraryOriginalPreviewRegistry; } }
+declare module '@deepseek-ai/cordis' { interface Context { workdshLibraryPreview: LibraryOriginalPreviewRegistry; workdshLibraryEditors: LibraryEditorRegistry; } }
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' { interface SidebarRightTabParamsMap { 'workdsh-library-preview': { assetId: string; revisionId: string; name: string; kind: string }; } }
 
 export const name = 'workdsh-library-client';
@@ -32,6 +32,8 @@ export function apply(ctx: Context): void {
   const management = createLibraryClient(ctx, lifetime.signal);
   const previewRegistry = createLibraryPreviewRegistry();
   ctx.provide('workdshLibraryPreview', previewRegistry);
+  const editorRegistry = createLibraryEditorRegistry();
+  ctx.provide('workdshLibraryEditors', editorRegistry);
   const sessions = ctx.sessions as unknown as ISessions;
   const waitForInput = (milliseconds: number) => new Promise<void>((resolve, reject) => {
     lifetime.signal.throwIfAborted();
@@ -145,8 +147,8 @@ export function apply(ctx: Context): void {
     return () => document.removeEventListener('click', openTranscriptReference, true);
   }, 'workdsh.library.transcriptReferences');
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: 'workdsh-library-preview', kind: 'workdsh-library-preview', title: () => '资料预览' }));
-  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'workdsh-library-preview', inject: () => ({ management, previewRegistry }) }, LibraryReferencePage));
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'workdsh-library', inject: () => ({ management, previewRegistry, toggleNavigation: () => ctx.layout.toggleSidebar(), startConversation }) }, LibraryPanel));
+  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'workdsh-library-preview', inject: () => ({ management, previewRegistry, editorRegistry }) }, LibraryReferencePage));
+  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'workdsh-library', inject: () => ({ management, previewRegistry, editorRegistry, toggleNavigation: () => ctx.layout.toggleSidebar(), startConversation }) }, LibraryPanel));
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'workdsh-library', label: '资料库', order: 50 }, LibraryNavigationIcon));
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id: 'workdsh-library-picker', order: 35,

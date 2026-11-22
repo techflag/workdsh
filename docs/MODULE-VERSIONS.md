@@ -28,7 +28,7 @@
 
 | 模块 | 版本线 | 当前包版本 | 实现状态 |
 | --- | --- | --- | --- |
-| 领域公开契约 | 0.1 | `workdsh-contracts@0.1.0-alpha.12` | implemented |
+| 领域公开契约 | 0.1 | `workdsh-contracts@0.1.0-alpha.14` | implemented |
 | 共享展示组件 | 0.1 | `workdsh-ui@0.1.0-alpha.6` | implemented |
 | 企业门户与登录门禁 | 0.1 | `workdsh-portal@0.1.0-alpha.5` | in_progress |
 | 默认组合包 | 0.1 | `workdsh-bundle@0.1.0-alpha.57` | in_progress |
@@ -40,12 +40,14 @@
 | 身份和组织 | 0.1 | `workdsh-plugin-identity@0.1.0-alpha.1` | in_progress |
 | 审计 | 0.1 | `workdsh-plugin-audit@0.1.0-alpha.4` | implemented |
 | 本地身份提供方 | 0.1 | `workdsh-provider-identity-local@0.1.0-alpha.6` | implemented |
-| Office 浏览器编辑插件 | 0.1 | `workdsh-plugin-office@0.1.0-alpha.12` | in_progress |
+| Office 浏览器编辑插件 | 0.1 | `workdsh-plugin-office@0.1.0-alpha.13` | in_progress |
 | 协作与活动展示 | 0.1 | `workdsh-plugin-activity@0.1.0-alpha.7` | in_progress |
 | 项目管理 | 0.1 | `workdsh-plugin-projects@0.1.0-alpha.4` | in_progress |
-| 资料库 | 0.1 | `workdsh-plugin-library@0.1.0-alpha.4` | implemented |
+| 资料库 | 0.1 | `workdsh-plugin-library@0.1.0-alpha.5` | implemented |
 | 助理 | 0.1 | `workdsh-plugin-assistant@0.1.0-alpha.1` | in_progress |
 | 网盘 | 0.1 | `workdsh-plugin-drive@0.1.0-alpha.9` | in_progress |
+
+2026-11-22 更新：library α.4 → **α.5**、office α.12 → **α.13**、contracts α.13 → **α.14**（均 Unreleased）——用户指令「odoo 文档—客户资料库—盖章件中的 word、表格、ppt 可以在线编辑修改、保存，这个功能是否可以添加到这文档资料库中」，经确认范围 = docx + xlsx + pptx 三件全对齐（含新增 xlsx 资产类型）、方式 = 直接改代码。**library α.5**：新增 `appendRevision`（`operationId` 幂等、`baseRevisionId` 乐观并发、字节/配额上限、原子 rename 落 `objects/<assetId>/<revisionId>/`、`revision.number + 1`、写失败回滚）、`xlsx` 资产类型与确定性转换（jszip 读 `sharedStrings`/`worksheets`）、客户端 `appendRevision` + append-revision Remote 端点、主导航「资料库」页在线编辑入口（`MAX_EDIT_BYTES = 25 MiB`，编辑器由 Office 经公开注册表贡献，资料库不 import 其内部实现），并修各分支 React `key` 复用导致预览子节点残留。**office α.13**：新增 sessionless `mountLibraryEditor` 按 kind 分派（未知 kind 显式抛错）、`client.tsx` 经 `ctx.effect` 注册 `['docx','pptx','xlsx']`、修 pptx 保存基线竞态。**contracts α.14**：新增 `LibraryAssetKind` xlsx、`LibraryAppendRevisionInput`、编辑器桥 `LibraryEditorInput`/`LibraryEditorHandle`/`LibraryEditorMount`/`LibraryEditorRegistry`、`LibraryService.appendRevision`（纯追加，旧签名不变）。属「同一能力基线内的兼容补全 ⇒ 递增预发布序号」。**门禁实测**：`typecheck` 退出码 0；`build` PASS；`--filter workdsh-plugin-library test` **7/7 通过**；`probe:library` PASS；`probe:library:editor` `passed=true`；`check:plan` PASS。**真机 UI 闭环（preview）**：docx `b5f22082…→5e51685c…`（number=2）、xlsx `6553eb77…→95e0dd02…`（number=2）、pptx 编辑后保存 `newRevisionCreated=true`（cleanSave 不新增修订）。**未执行**：只读账号拒绝、> 25 MiB 分支、触屏真机；线上 `dsh.10ge.cn` 部署；npm 发布；提交与推送。证据见 [library-alpha1](evidence/library-alpha1.md) 2026-11-22 节。
 
 2026-10-25 更新（六）：drive α.8→**α.9**（已部署 `dsh.10ge.cn`）、office α.11→**α.12**（同批部署）——用户指令「office α.12 部署到 `dsh.10ge.cn` 做线上真机验收」，验收中发现并修复容器宽度溢出。**office α.12**：网盘 DOCX 在线编辑补齐格式工具栏，`mountDriveDocument` 改用与实时编辑器共享的 `Toolbar`（`createEditingCommands`/`readControls` 抽为模块级共享）。**drive α.9**：`.wd-drive-preview-body.editing` 改 `flex` 列布局、`.wd-drive-editor` 补 `width:100%;max-width:100%;min-width:0;flex:1 1 auto`，修复编辑器 1445 px 溢出预览区 912 px 导致工具栏两端控件被裁切。**门禁**：drive `build` 0（`client.browser.js` 62,837 B）、drive `test` **7/7**、office `build` 0、`check:plan` PASS。**线上**：drive 63,471 B / sha256 `df1851d3…1b1e`、office 19,556,929 B / sha256 `9a047c03…9b22`，落到 `wd-upload-024/`；备份 `/home/luoji/drive-a9-backup-20261025/`；`Packages: +1 -94`，`force-recreate` 后 `healthy`/`RestartCount=0`。**真机验收**：编辑器/挂载点 912 px 与预览区同宽，26 控件 hit test 全中；缩放 150% → `zoom 1.5`、表格 3×3、全部替换成功、项目符号/缩进/全选/加粗/清除格式生效；保存「第 2 版」、再保存提示无改动、reload 后持久化。**未执行**：只读账号拒绝、1920 视口、触屏真机、> 25 MiB；npm 发布、提交与推送。证据见 [drive-plugin-alpha7 第 8.14 节](evidence/drive-plugin-alpha7.md)。
 

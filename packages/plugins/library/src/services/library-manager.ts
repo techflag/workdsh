@@ -5,7 +5,7 @@ import { mkdir, readFile, rename as renameFile, rm, writeFile } from 'node:fs/pr
 import { Context, Service } from '@deepseek-ai/cordis';
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain';
 import type {
-  ActorContext, IdentityService, LibraryAsset, LibraryAssetKind, LibraryAssetStatus, LibraryDraft, LibraryImportInput, LibraryNode, LibraryRevision,
+  ActorContext, IdentityService, LibraryAppendRevisionInput, LibraryAsset, LibraryAssetKind, LibraryAssetStatus, LibraryDraft, LibraryImportInput, LibraryNode, LibraryRevision,
   LibrarySearchFilters, LibrarySearchHit, LibraryService, LibrarySpace, LibraryTaskReference, LibraryTreeEntry, ResourceOwner,
 } from 'workdsh-contracts';
 import { convertToMarkdown, type ConversionResult } from './converters.js';
@@ -30,12 +30,13 @@ const cleanName = (value: string): string => {
   return name;
 };
 const extensionKinds: Readonly<Record<string, LibraryAssetKind>> = {
-  '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.pdf': 'pdf', '.docx': 'docx', '.pptx': 'pptx', '.html': 'html', '.htm': 'html',
+  '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.pdf': 'pdf', '.docx': 'docx', '.pptx': 'pptx', '.xlsx': 'xlsx', '.html': 'html', '.htm': 'html',
 };
 const defaultMediaTypes: Readonly<Record<LibraryAssetKind, string>> = {
   markdown: 'text/markdown', text: 'text/plain', pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   html: 'text/html',
 };
 
@@ -137,6 +138,64 @@ export class LibraryManager extends Service implements LibraryService {
       try { await this.states().put(this.key(actor), next); }
       catch (cause) { await rm(finalDirectory, { recursive: true, force: true }); throw cause; }
       return { ...node, asset, revision };
+    });
+  }
+
+  /**
+   * 在线编辑写回：修订不可变，只追加。baseRevisionId 与资产当前修订不一致即拒绝，
+   * 避免覆盖他人或另一标签页的更新；operationId 保证同一保存重试幂等。
+   */
+  appendRevision(actor: ActorContext, input: LibraryAppendRevisionInput, signal?: AbortSignal): Promise<LibraryTreeEntry> {
+    return this.enqueue(async () => {
+      const state = await this.ensureState(actor, signal);
+      const prior = state.receipts[input.operationId];
+      const inputSha256 = sha256(`${input.assetId}\u0000${input.baseRevisionId}\u0000${sha256(input.bytes)}`);
+      if (prior) { if (prior.inputSha256 && prior.inputSha256 !== inputSha256) throw new Error('library/operation-conflict'); return this.entry(state, this.requireNode(state, prior.nodeId)); }
+      if (!input.operationId.trim() || input.operationId.length > 256) throw new Error('library/invalid-operation');
+      this.assertActive(state, input.assetId);
+      const asset = state.assets[input.assetId]!;
+      if (asset.currentRevisionId !== input.baseRevisionId) throw new Error('library/revision-conflict');
+      if (!input.bytes.byteLength || input.bytes.byteLength > this.maxBytes) throw new Error('library/file-size');
+      if (Object.values(state.revisions).reduce((total, revision) => total + revision.originalByteLength, 0) + input.bytes.byteLength > this.maxTotalBytes) throw new Error('library/quota-exceeded');
+      signal?.throwIfAborted();
+      const previous = this.requireRevision(state, input.baseRevisionId);
+      const extension = extname(previous.originalRelativePath).toLowerCase();
+      // PDF.js transfers/detaches its input buffer; keep the caller-owned buffer intact.
+      const originalBytes = Uint8Array.from(input.bytes);
+      let converted: ConversionResult; let conversionStatus: LibraryRevision['conversionStatus'] = 'ready';
+      try { converted = await this.converter(asset.kind, Uint8Array.from(originalBytes), signal); }
+      catch (cause) {
+        if (signal?.aborted || (cause instanceof Error && cause.message.startsWith('library/'))) throw cause;
+        conversionStatus = 'failed'; converted = { markdown: '', locations: [], warnings: [`转换失败：${cause instanceof Error ? cause.message : '未知转换错误'}`] };
+      }
+      const timestamp = now(); const revisionId = randomUUID();
+      const relativeBase = join('objects', asset.id, revisionId); const finalDirectory = this.safePath(relativeBase);
+      const temporaryDirectory = this.safePath(join('.tmp', randomUUID()));
+      const originalName = `original${extension}`;
+      const originalRelativePath = join(relativeBase, originalName); const contentRelativePath = join(relativeBase, 'content.md');
+      await mkdir(temporaryDirectory, { recursive: false, mode: 0o700 });
+      try {
+        await writeFile(join(temporaryDirectory, originalName), originalBytes, { flag: 'wx', mode: 0o600 });
+        await writeFile(join(temporaryDirectory, 'content.md'), converted.markdown, { flag: 'wx', mode: 0o600 });
+        await writeFile(join(temporaryDirectory, 'conversion.json'), `${JSON.stringify({ version: 1, kind: asset.kind, originalSha256: sha256(originalBytes), warnings: converted.warnings, locations: converted.locations }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+        await mkdir(dirname(finalDirectory), { recursive: true, mode: 0o700 });
+        await renameFile(temporaryDirectory, finalDirectory);
+      } catch (cause) { await rm(temporaryDirectory, { recursive: true, force: true }); throw cause; }
+      const mediaType = input.mediaType?.trim() || defaultMediaTypes[asset.kind];
+      const revision: LibraryState['revisions'][string] = { id: revisionId, assetId: asset.id, number: previous.number + 1, originalSha256: sha256(originalBytes), contentSha256: sha256(converted.markdown), originalByteLength: originalBytes.byteLength, originalRelativePath, contentRelativePath, conversionStatus, conversionWarnings: [...converted.warnings], createdBy: actor.principalId, createdAt: timestamp };
+      const nextAsset: LibraryState['assets'][string] = { ...asset, mediaType, byteLength: originalBytes.byteLength, currentRevisionId: revisionId, updatedAt: timestamp };
+      const node = this.requireNode(state, asset.nodeId);
+      const next: LibraryState = {
+        ...state,
+        space: { ...state.space, updatedAt: timestamp },
+        nodes: { ...state.nodes, [node.id]: { ...node, updatedAt: timestamp } },
+        assets: { ...state.assets, [asset.id]: nextAsset },
+        revisions: { ...state.revisions, [revisionId]: revision },
+        receipts: { ...state.receipts, [input.operationId]: { operationId: input.operationId, assetId: asset.id, revisionId, nodeId: node.id, inputSha256 } },
+      };
+      try { await this.states().put(this.key(actor), next); }
+      catch (cause) { await rm(finalDirectory, { recursive: true, force: true }); throw cause; }
+      return this.entry(next, next.nodes[node.id]!);
     });
   }
 
