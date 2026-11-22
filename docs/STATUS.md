@@ -1,8 +1,8 @@
 # 当前进度
 
-## 2026-11-22：能力中心补「OPC·一人公司」分类（本地 PASS + 线上数据层 PASS，线上 UI 待登录复核）
+## 2026-11-22：能力中心补「OPC·一人公司」分类（本地 + 线上 UI 均 PASS，已闭环）
 
-用户指令「**专家-技能-连接器中，缺少一个 opc 菜单，涉及 opc 技能菜单。**」。经确认**形态 = 技能市场分类标签**（在「技能」标签页分类栏新增标签，不新建插件、不新增能力 tab、不改左侧主导航）、**数据来源 = 两套都要**（本地技能目录 + 线上 dsh.10ge.cn 目录）。**已修复数据源；仓库代码零改动；未 commit / 未 push（待授权）。**
+用户指令「**专家-技能-连接器中，缺少一个 opc 菜单，涉及 opc 技能菜单。**」。经确认**形态 = 技能市场分类标签**（在「技能」标签页分类栏新增标签，不新建插件、不新增能力 tab、不改左侧主导航）、**数据来源 = 两套都要**（本地技能目录 + 线上 dsh.10ge.cn 目录）。**已修复数据源；仓库代码零改动；已提交推送（见下）。**
 
 - **根因（代码无缺）**：分类栏完全由数据驱动——[SkillsPanel.tsx](file:///Users/apple/Documents/AI-luoji/workdsh/packages/plugins/skills/src/client/SkillsPanel.tsx#L216-L217) 直接渲染 `catalog.categories`，而 [catalog.ts](file:///Users/apple/Documents/AI-luoji/workdsh/packages/plugins/skills/src/services/catalog.ts#L95) 第 95 行按**所有条目 categories 的并集**生成分类列表。故缺 OPC 菜单的直接原因是**两套数据源都没提供该分类**，与 UI 逻辑无关。曾一度改 SkillsPanel 做并集，确认 catalog.ts 已并集后**已回滚**，该文件与其余代码文件均保持原状。
 - **本地侧（PASS，浏览器实测）**：`node scripts/build-skill-catalog.mjs --source .artifacts/skill-marketplace --target ~/.agents/.workdsh-catalog` → 265 条目 / 12 分类 / 37.6 MiB，含 `OPC·一人公司`（33 条，来源 marketplace 的 `tags_zh`）。启动 `corepack pnpm preview` 后真机核查：分类栏 13 个标签 = 全部 / 生活服务 / 教育学习 / 商业运营 / 数据分析 / 效率工具 / 开发工具 / 办公协同 / 信息资讯 / **OPC·一人公司** / 内容创作 / 网站部署 / 投资理财；点击后「可安装 33」且卡片全部带该标签，过滤生效。
@@ -12,7 +12,8 @@
 - **命中条目（17）**：agentic-opc-workflow、validate-idea、mvp、first-customers、founder-review、pricing、unit-economics、cash-flow、margin-analysis、financial-plan、month-end-close、tax-preparation、invoice-chase、invoice-verify、grow-sustainably、target-positioning、market-researcher。
 - **回滚锚点**：`/data/dsh/agents/skills-catalog/catalog.json.bak`（`mv catalog.json.bak catalog.json`）；`meta.example.json.bak`。
 - **提交与推送（已执行）**：`9c3efd0bba`（2 文件 +78，`docs/**` 以 `git add -f` 入库）；`git push fork main` 与 `git push mygitee main` 均成功（`8252d7cbe0..9c3efd0bba`）。`origin`/`github` 为 `no_push`，沿用既有「只推 fork + mygitee」约定。
-- **未执行**：① 线上 UI 截图级复核——两次交付浏览器登录均未取得有效会话（现存的 `AdminToken` JWT `exp=2026-09-20` 已过期约两月），`https://dsh.10ge.cn/` 持续 302 → `/login`；未尝试猜测凭据。**替代证据**：以线上实时接口 `POST /api/workdsh-skills {"endpoint":"catalog"}` 取得 `status=ready`、`entries=117`、`categories` 含 `OPC·一人公司`、命中 17 条，而分类栏直接渲染该响应的 `categories` 字段（与本地同一段代码、同一字段），故接口通过即等价于分类栏数据就绪；取得有效登录后仅需一次点击复核。② 未改仓库任何源码（分类栏已数据驱动）。
+- **线上 UI 复核（PASS，已闭环）**：以管理员账号登录 `https://dsh.10ge.cn/` → 点击左侧「专家 · 技能 · 连接器」（URL `?workdsh-view=skills`）→ 分类栏 `nav.category-tabs` 共 **19** 个标签，末位精确为 **`OPC·一人公司`**；点击后「可安装 93 → 16」、「共 38 个已安装技能 · 当前显示 38 → 1」（唯一命中已安装项 `cash-flow`），可安装区实渲染 16 张卡片、已安装区 1 张，筛选生效。截图：`opc-tab-filtered.png`、`opc-installed-view.png`。此前两次受阻原因确认为浏览器残留 **过期会话**（`AdminToken` JWT `exp=2026-09-20`），非站点或分类缺陷。
+- **未执行**：① 未改仓库任何源码（分类栏已数据驱动，`docs/**` 为唯一入库改动）；② 未跑 build/typecheck/test/e2e（本轮无源码变更，不适用）。
 
 ## 2026-11-22：线上 dsh.10ge.cn 补装两项第一方缺口插件（drive α.9 + assistant α.1，PASS）
 
