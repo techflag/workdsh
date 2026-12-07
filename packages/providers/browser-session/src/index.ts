@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { BrowserUseProviderName } from '@deepseek-ai/dsh-browser-use/brand';
+import type { BrowserUseProviderName } from '@deepseek-ai/dsh-browser-use/types';
 import { SessionResources } from '@deepseek-ai/dsh-experimental-browser-use-runtime';
 import * as McpClient from '@deepseek-ai/dsh-mcp-client';
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope';
@@ -150,7 +150,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['connection', 'workdshIdentity'], remote => registerBrowserSessionConnection(remote));
 
   ctx.effect(function* () {
-    yield ctx.browserUse.register(BrowserUseProviderName(MCP_NAME));
+    yield ctx.browserUse.register(MCP_NAME as BrowserUseProviderName);
     resources = new SessionResources(ctx, {
       label: MCP_NAME,
       exclusive: false,

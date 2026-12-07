@@ -7,9 +7,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
 import { createScope } from '@deepseek-ai/dsh-scope';
-import Tools from '@deepseek-ai/dsh-tools';
 import { registerExpertManagementTools } from '../../../../packages/plugins/experts/dist/tools/management-tools.js';
-import { FileSystem, LocalFileSystem, WorkingDirectory, createMessage, Agents, AgentLoop, Sessions, Projections, SystemPrompt, Llm, skillTool, SkillRequestAdapter } from '../helpers/skill-runtime.mjs';
+import { FileSystem, LocalFileSystem, WorkingDirectory, createMessage, Agents, AgentLoop, Sessions, Projections, SystemPrompt, Tools, Llm, skillTool, SkillRequestAdapter } from '../helpers/skill-runtime.mjs';
 import Storage from '@deepseek-ai/dsh-storage';
 import * as JsonStorage from '@deepseek-ai/dsh-storage-json';
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
@@ -674,7 +673,7 @@ test('authoring tool content preserves full definitions, CAS tokens and draft li
     await h.ctx.plugin(Tools);
     registerExpertManagementTools(h.ctx);
     let call = 0;
-    const run = (name, args) => h.ctx.tools.execute({ callId: `author-${++call}`, name, arguments: args, signal: new AbortController().signal });
+    const run = async (name, args) => (await h.ctx.tools.execute({ calls: [{ type: 'tool-call', id: `author-${++call}`, name, arguments: JSON.stringify(args) }], signal: new AbortController().signal })).results[0].result;
     const definition = fullDefinition('Authoring fixture');
     const { skillRequirements, futureRequirements, ...prose } = definition;
     const drafted = await run('workdsh_expert_create_draft', { definition: { ...prose, skill_requirements: [], future_requirements: [] } });
@@ -971,7 +970,7 @@ test('expert tools use live fixed-member admission and deny expiry or foreign id
     const member = fixedMemberAdmission(h.ctx);
     const agent = { id: 'member-session' };
     registerExpertManagementTools(h.ctx);
-    const run = () => h.ctx.tools.execute({ callId: 'member-list', name: 'workdsh_expert_list', arguments: {}, agent, signal: new AbortController().signal });
+    const run = async () => (await h.ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'member-list', name: 'workdsh_expert_list', arguments: '{}' }], agent, signal: new AbortController().signal })).results[0].result;
     assert.equal((await run()).isError, false);
     member.revoke(); const expired = await run(); assert.equal(expired.isError, true); assert.match(expired.error.message, /Expired/);
     member.restore(); member.foreign(); const foreign = await run(); assert.equal(foreign.isError, true); assert.match(foreign.error.message, /identity mismatch/);

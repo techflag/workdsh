@@ -38,12 +38,18 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
     await Promise.all(handles.map(handle => handle.agent.whenIdle()));
 
     assert.equal(ctx.browserUse.providerName, 'workdsh-playwright');
+    const runTool = async ({ agent, name, arguments: args, callId, signal }) => (await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+      agent,
+      signal,
+    })).results[0].result;
+
     for (const { agent } of handles) {
-      assert.ok(ctx.tools.schemas(agent).some(schema => schema.name === TOOL));
+      assert.ok(ctx.tools.getAll(agent).some(schema => schema.name === TOOL));
     }
     assert.equal(ctx.workdshBrowserSession.active(first.agent), false);
 
-    const close = agent => ctx.tools.execute({
+    const close = agent => runTool({
       agent,
       name: 'mcp__workdsh-playwright__browser_close',
       arguments: {},
@@ -55,20 +61,20 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
       assert.equal(result.isError, false, JSON.stringify(result));
       assert.equal(ctx.workdshBrowserSession.active(first.agent), false, 'closing an untouched browser never activates its blank view');
     }
-    const tabs = (agent, action, extra = {}) => ctx.tools.execute({
+    const tabs = (agent, action, extra = {}) => runTool({
       agent, name: 'mcp__workdsh-playwright__browser_tabs', arguments: { action, ...extra },
       callId: `tabs-${randomUUID()}`, signal: new AbortController().signal,
     });
     assert.equal((await tabs(first.agent, 'list')).isError, false);
     assert.equal(ctx.workdshBrowserSession.active(first.agent), false, 'listing browser tabs is not page use');
-    const failedNavigation = await ctx.tools.execute({
+    const failedNavigation = await runTool({
       agent: first.agent, name: TOOL, arguments: { url: 42 },
       callId: 'invalid-navigation', signal: new AbortController().signal,
     });
     assert.equal(failedNavigation.isError, true);
     assert.equal(ctx.workdshBrowserSession.active(first.agent), false, 'failed tools do not announce browser activity');
 
-    const execute = (agent, label) => ctx.tools.execute({
+    const execute = (agent, label) => runTool({
       agent,
       name: TOOL,
       arguments: { url: `data:text/html,<title>${label}</title><button onclick="this.textContent='CLICKED_${label}'">${label}</button>` },
@@ -106,7 +112,7 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
     const clicked = await callRoute(first.agent.id, 'click', { x: 62, y: 17 });
     assert.equal(clicked.status, 200);
     assert.match(clicked.body.url, /FIRST_SESSION/);
-    const observed = await ctx.tools.execute({
+    const observed = await runTool({
       agent: first.agent,
       name: 'mcp__workdsh-playwright__browser_snapshot',
       arguments: {},
@@ -134,7 +140,7 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
 
     await first.dispose();
     handles.splice(handles.indexOf(first), 1);
-    assert.equal(ctx.tools.schemas(first.agent).some(schema => schema.name === TOOL), false);
+    assert.equal(ctx.tools.getAll(first.agent).some(schema => schema.name === TOOL), false);
     await assert.rejects(ctx.workdshBrowserSession.capture(first.agent, new AbortController().signal));
     assert.equal((await callRoute(first.agent.id, 'capture')).status, 404);
     const stillLive = await execute(second.agent, 'SECOND_STILL_LIVE');

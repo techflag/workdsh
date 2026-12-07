@@ -1,13 +1,80 @@
 import type {} from '@deepseek-ai/dsh-fs';
 import { basename } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import type {} from '@deepseek-ai/dsh-api-session-controller';
+import { ApiSessionNotFound } from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-attachment';
-import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { createHash,randomUUID } from 'node:crypto';
 import { materialSnapshot } from './material-snapshot.js';
 import type { CollaborationClient } from './index.js';
+
+interface SessionInspectionSnapshot { readonly meta: SessionHeader; readonly events: readonly SessionEvent[]; }
+function readService(ctx: Context, key: string): unknown {
+  return typeof ctx.get === 'function' ? ctx.get(key) : (ctx as unknown as Record<string, unknown>)[key];
+}
+async function inspectNativeSession(ctx: Context, sessionId: SessionId, signal?: AbortSignal): Promise<SessionInspectionSnapshot> {
+  signal?.throwIfAborted();
+  const legacy = readService(ctx, 'sessionController') as { inspect?: (id: SessionId, sig?: AbortSignal) => Promise<SessionInspectionSnapshot> } | undefined;
+  if (typeof legacy?.inspect === 'function') return legacy.inspect(sessionId, signal);
+  const query = readService(ctx, 'sessionQuery') as {
+    observeSession?: (id: SessionId, options?: { signal?: AbortSignal; projectionMode?: 'none' | 'all' }) => Promise<{
+      header: SessionHeader;
+      events: readonly SessionEvent[];
+      [Symbol.dispose](): void;
+    }>;
+  } | undefined;
+  if (typeof query?.observeSession === 'function') {
+    let observation;
+    try {
+      observation = await query.observeSession(sessionId, { signal, projectionMode: 'none' });
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+      if (code === 'SESSION_QUERY_SESSION_NOT_FOUND') throw new ApiSessionNotFound(`session "${String(sessionId)}" not found`);
+      if (signal?.aborted || code === 'SESSION_QUERY_ABORTED') throw signal?.reason ?? error;
+      throw error;
+    }
+    try {
+      signal?.throwIfAborted();
+      return { meta: { ...observation.header }, events: [...observation.events] };
+    } finally {
+      observation[Symbol.dispose]();
+    }
+  }
+  const live = (readService(ctx, 'sessions') as { get?: (id: SessionId) => { header: SessionHeader; snapshotEvents(): readonly SessionEvent[] } | undefined } | undefined)?.get?.(sessionId);
+  if (live) return { meta: { ...live.header }, events: [...live.snapshotEvents()] };
+  const persistence = readService(ctx, 'sessionPersistence') as {
+    open?: (id: SessionId, access: 'read', options?: { signal?: AbortSignal }) => Promise<{
+      header: SessionHeader;
+      read(offset?: number, length?: number, options?: { signal?: AbortSignal }): Promise<{ events: readonly SessionEvent[] }>;
+      close(): Promise<void>;
+    }>;
+  } | undefined;
+  if (typeof persistence?.open === 'function') {
+    let handle;
+    try {
+      handle = await persistence.open(sessionId, 'read', { signal });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') {
+        throw new ApiSessionNotFound(`session "${String(sessionId)}" not found`);
+      }
+      throw error;
+    }
+    try {
+      const slice = await handle.read(undefined, undefined, { signal });
+      signal?.throwIfAborted();
+      return { meta: { ...handle.header }, events: [...slice.events] };
+    } finally {
+      await handle.close();
+    }
+  }
+  throw new Error('session/inspector-unavailable');
+}
+async function inspectCollaborationSession(ctx: Context, sessionId: SessionId, signal?: AbortSignal): Promise<SessionInspectionSnapshot> {
+  const protectedSessions = readService(ctx, 'workdshSessionAccess') as { inspect?: (id: SessionId, sig?: AbortSignal) => Promise<SessionInspectionSnapshot> } | undefined;
+  if (typeof protectedSessions?.inspect === 'function') return protectedSessions.inspect(sessionId, signal);
+  return inspectNativeSession(ctx, sessionId, signal);
+}
 
 export function installMaterials(ctx:Context,client:CollaborationClient,conversations:Map<string,string>) {
   const register=(ready:Context)=>{
@@ -20,7 +87,7 @@ export function installMaterials(ctx:Context,client:CollaborationClient,conversa
         let value:unknown;
         if(input.action==='prepare'&&input.sessionId) {
           await client.verify(ctx.workdshIdentity,input.sessionId,request.signal);
-          const inspected=await ready.sessionController.inspect(input.sessionId as SessionId,request.signal);
+          const inspected=await inspectCollaborationSession(ready,input.sessionId as SessionId,request.signal);
           const snapshot=materialSnapshot(inspected.events,{allowEmpty:true});
           const kinds=new Map(snapshot.files.map(file=>[String(file.attachmentId),'原始资料']));
           if(snapshot.generated.length){

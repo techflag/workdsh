@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
 import * as filesystem from '@deepseek-ai/dsh-skill-filesystem';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import * as skills from '../../../../packages/plugins/skills/dist/index.js';
 
 const settle = async predicate => {
@@ -36,6 +37,7 @@ test('Skill service waits, activates independently, disposes consumers and resto
       return async () => { routes.delete(route.path); };
     } } });
     await ctx.plugin(Tools);
+    ctx.tools.setRoot(new NativeToolRegistry());
     const skillFiber = ctx.plugin(skills);
     assert.equal(skillFiber.state, 0, 'PENDING without official skills service');
     assert.equal(ctx.workdshSkills, undefined);

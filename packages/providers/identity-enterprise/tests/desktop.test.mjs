@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { Context } from '@deepseek-ai/cordis';
-import Sessions from '@deepseek-ai/dsh-session';
+import { SessionId, SessionLogOffset, buildSessionHeader } from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
 import Identity from '../dist/desktop.js';
 import { protectedFilePermissions } from '../dist/protected-file.js';
 import { DesktopAuthority } from '../dist/desktop-authority.js';
@@ -168,12 +170,21 @@ test('explicit retry recaptures a Session whose authentication previously failed
 test('official SessionStore creation/event/flush hooks sync committed visible text, and disposal does not delete cloud records', async () => {
   const f = await fixture(); const ctx = new Context(); let sync; const logs = new Map();
   try {
-    await ctx.plugin(Sessions);
+    await ctx.plugin(SessionStore);
     ctx.on('session/created', session => logs.set(String(session.id), []));
     ctx.on('session/event', (session, event) => logs.get(String(session.id)).push(event));
     sync = await DesktopBodySync.create(f.authority, async id => ({ events: logs.get(id) }));
     observeDesktopSessions(ctx, sync);
-    const session = ctx.sessions.create('session-real');
+    const session = ctx.sessions.prepare(
+      new ArraySessionData({
+        header: buildSessionHeader(SessionId('session-real')),
+        inheritedEventCount: SessionLogOffset(0),
+        events: [],
+      }),
+      { mode: 'create' },
+    );
+    ctx.effect(() => ctx.sessions.enter(session));
+    ctx.sessions.announce(session);
     session.append('user/message', { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Official prompt' }] }, { surfaceOp: 'append' });
     session.append('assistant/message', { turn: 0, step: 0, message: { role: 'assistant', content: [{ type: 'text', text: 'Official answer' }] }, stream: [] }, { surfaceOp: 'append' });
     await ctx.sessions.flush(session); await sync.drain();

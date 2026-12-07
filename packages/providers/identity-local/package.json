@@ -28,16 +28,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "3.18.5",
-    "zod": "4.4.3"
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.3",
+    "zod": "4.6.6"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
-    "@deepseek-ai/dsh-storage-domain": "0.2.1-rc.5"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
-    "@deepseek-ai/dsh-storage-domain": "0.2.1-rc.5",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4",
     "@types/node": "22.19.0",
     "workdsh-contracts": "workspace:*"
   },

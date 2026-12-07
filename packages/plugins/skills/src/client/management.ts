@@ -2,6 +2,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection/client';
 import type {} from '@deepseek-ai/dsh-api-remotes/client';
 import type {} from '@deepseek-ai/dsh-api-session-controller/client';
+import type {} from '@deepseek-ai/dsh-api-workspace-files/client';
+import type {} from '@deepseek-ai/dsh-api-workspace-files/remote';
 import type { ManagedSkillDetail, ManagedSkillResource, ManagedSkillSummary, SkillBatchAction, SkillBatchResult, SkillCatalogSummary, SkillDependencyImpact, SkillInstallScope, SkillMutationReceipt, SkillResourceWriteRequest, SkillWriteRequest, StagedSkillImport, TrashedSkillSummary } from '../shared.js';
 
 const path = '/api/workdsh-skills';
@@ -69,7 +71,7 @@ export function createSkillManagementClient(ctx: Context, lifetime?: AbortSignal
     discardImport: (id: string) => invoke<null>('discard-import', { id }),
     openDirectory: async (path: string) => {
       lifetime?.throwIfAborted();
-      const result = await ctx.remote.session.openWorkspacePath({ path, action: 'reveal' });
+      const result = await ctx.remote.desktopFiles.open({ path, action: 'reveal' });
       if (!result.ok) throw failure(result.error);
     },
   };

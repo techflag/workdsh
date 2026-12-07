@@ -12,8 +12,19 @@ const probe=`import hashlib,json,platform,sys;print(json.dumps({'platform':sys.p
 
 async function dispatch(ctx,exec,name,args,suffix){
  exec.signal.throwIfAborted();
- const result=await ctx.tools.execute({name,arguments:args,callId:`${exec.callId}:compute:${suffix}`,rootCallId:exec.rootCallId,parent:exec.token,agent:exec.agent,signal:exec.signal});
- for(const context of result.additionalContexts??[])exec.deferContext(context);
+ const callId=`${exec.callId}:compute:${suffix}`;
+ let result;
+ let batchContexts;
+ if(typeof ctx.tools.setRoot==='function'){
+  const batch=await ctx.tools.execute({calls:[{type:'tool-call',id:callId,name,arguments:JSON.stringify(args)}],...(exec.agent?{agent:exec.agent}:{}),signal:exec.signal});
+  result=batch.results?.[0]?.result;
+  batchContexts=batch.additionalContexts;
+ }else{
+  const raw=await ctx.tools.execute({name,arguments:args,callId,rootCallId:exec.rootCallId,parent:exec.token,agent:exec.agent,signal:exec.signal});
+  result=Array.isArray(raw?.results)?raw.results[0]?.result:raw;
+ }
+ if(!result)throw Error('HOST_COMPUTE_DISPATCH_FAILED');
+ for(const context of (batchContexts?.length?batchContexts:(result.additionalContexts??[])))exec.deferContext(context);
  if(result.isError)throw Error('HOST_COMPUTE_DISPATCH_FAILED');
  exec.signal.throwIfAborted();return result.value;
 }

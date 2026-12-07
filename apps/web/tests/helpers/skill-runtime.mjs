@@ -6,10 +6,27 @@ export { WorkingDirectory };
 import { Context } from '@deepseek-ai/cordis';
 import Agents from '@deepseek-ai/dsh-agent';
 import AgentLoop from '@deepseek-ai/dsh-agent-loop';
-import Sessions from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted';
 import Projections from '@deepseek-ai/dsh-session-projection';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
-import Tools from '@deepseek-ai/dsh-tools';
+import RawTools from '@deepseek-ai/dsh-tools';
+import * as NativeToolRegistryPlugin from '@deepseek-ai/dsh-tool-registry-native';
+
+const Sessions = {
+  name: 'workdsh-test-sessions',
+  async apply(ctx) {
+    await ctx.plugin(SessionStore);
+    await ctx.plugin(PersistedSessionData);
+  },
+};
+const Tools = {
+  name: 'workdsh-test-tools',
+  async apply(ctx) {
+    await ctx.plugin(RawTools);
+    await ctx.plugin(NativeToolRegistryPlugin);
+  },
+};
 import Llm, { LlmAdapter, createMessage } from '@deepseek-ai/dsh-llm';
 import Skills from '@deepseek-ai/dsh-skill';
 import * as filesystem from '@deepseek-ai/dsh-skill-filesystem';

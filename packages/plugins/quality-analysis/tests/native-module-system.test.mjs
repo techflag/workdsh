@@ -19,7 +19,7 @@ test('published native module system resolves actual quality/library bundles in 
  const context={window:{__ModuleLoader__:facade},document:{querySelectorAll:()=>[]},fetch:()=>{throw new Error('unexpected network');}};
  const entries=[{id:platform.name,url:'platform',rev:'1',inject:platform.dsh.client.inject},{id:'workdsh-plugin-library',url:'library',rev:'1'},{id:quality.name,url:'quality',rev:'1',external:quality.dsh.client.external,inject:quality.dsh.client.inject}];
  // The published Web boot seeds these renderer modules before plugin loading.
- const staticModules={react:require('react'),'react/jsx-runtime':require('react/jsx-runtime'),'react-dom':platformRequire('react-dom'),'react-dom/client':platformRequire('react-dom/client'),'@deepseek-ai/dsh-client-ui-primitives':{},'@deepseek-ai/dsh-client-ui-layout':{}};
+ const staticModules=Object.entries({react:require('react'),'react/jsx-runtime':require('react/jsx-runtime'),'react-dom':platformRequire('react-dom'),'react-dom/client':platformRequire('react-dom/client'),'@deepseek-ai/dsh-client-ui-primitives':{},'@deepseek-ai/dsh-client-ui-layout':{}}).map(([id,exports])=>({id,factory:()=>exports}));
  const system=api.createClientModuleSystem(facade,{id:'@deepseek-ai/dsh-client-modules',exports:api},{boot:{rev:'1',entries,batches:entries.map(row=>({phase:'application',url:row.url,rev:'1',entries:[row.id]}))},staticModules,loadBundle:async url=>{
    arrivals.push(url);const path=url==='platform'?new URL('../../workbenches/dist/client.browser.js',import.meta.url):url==='quality'?new URL('../dist/client.browser.js',import.meta.url):new URL('../../library/dist/client.browser.js',import.meta.url);runInNewContext(await readFile(path,'utf8'),context);
  }});

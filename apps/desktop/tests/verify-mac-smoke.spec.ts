@@ -150,7 +150,7 @@ describe('macOS DMG smoke artifact verification', () => {
   it('rejects a missing or falsified Intel source receipt rather than relabelling tool bytes as npm rc.5',()=>{
     const value=fixture('x64'),primary=join(value.root,'WorkDSH.app','Contents','Resources','workdsh-runtime','primary-runtime')
     const harness=options({targetArch:'x64',makeMountPoint:()=>value.root},value.modeOverrides)
-    writeFileSync(join(primary,OFFICIAL_PROVENANCE_FILE),JSON.stringify({schemaVersion:1,npmDshVersion:'0.2.1-rc.5',artifact:{version:'0.2.1-rc.5'}}))
+    writeFileSync(join(primary,OFFICIAL_PROVENANCE_FILE),JSON.stringify({schemaVersion:1,npmDshVersion:'0.2.3-alpha.4',artifact:{version:'0.2.1-rc.5'}}))
     expectSmokeFailure(harness,'provenance mismatch')
     rmSync(join(primary,OFFICIAL_PROVENANCE_FILE))
     expectSmokeFailure(harness,OFFICIAL_PROVENANCE_FILE)

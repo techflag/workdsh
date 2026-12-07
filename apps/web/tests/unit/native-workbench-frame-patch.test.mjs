@@ -9,10 +9,10 @@ const require=createRequire(new URL('../../../../packages/plugins/quality-analys
 const manifestPath=require.resolve('@deepseek-ai/dsh-client-ui-conversation/package.json');
 const source=await readFile(join(dirname(manifestPath),'lib/client.js'),'utf8');
 test('authorized rc.5 seam preserves the native subtree and refuses unknown bytes',async()=>{
- assert.equal(JSON.parse(await readFile(manifestPath,'utf8')).version,'0.2.1-rc.5');
+ assert.equal(JSON.parse(await readFile(manifestPath,'utf8')).version,'0.2.3-alpha.4');
  const patched=patchNativeWorkbenchFrame(source);
  assert.notEqual(patched,source);assert.equal(patchNativeWorkbenchFrame(patched),patched);
- assert.match(patched,/const conversation = renderSlot\("main.conversation", \{\}\)/);
+ assert.match(patched,/const conversation\s*=\s*renderSlot\("main.conversation",\s*\{\}\)/);
  assert.throws(()=>patchNativeWorkbenchFrame(source+'\n'),/unsupported runtime bytes/);
 });
 test('local copy applies idempotently, rolls back exactly and rejects unknown versions',async()=>{
@@ -26,7 +26,7 @@ test('local copy applies idempotently, rolls back exactly and rejects unknown ve
   await assert.rejects(verifyNativeWorkbenchFrame(profile),/adapter is missing/);
   await ensureNativeWorkbenchFrame(profile);assert.equal(await readFile(join(pkg,'lib/client.js'),'utf8'),patchNativeWorkbenchFrame(source));
   const verified=await verifyNativeWorkbenchFrame(profile);
-  assert.equal(verified.version,'0.2.1-rc.5');assert.equal(verified.sha256,'f7c22cfd56b2fffb29ff9bc1b2d20b1b798fdf9d1c58fc39b3316bb01808dfc5');
+  assert.equal(verified.version,'0.2.3-alpha.4');assert.equal(verified.sha256,'3ad13874a43795fe1660ac474a23005e3e0071196ec5caed5b34b725d2b7119f');
   assert.equal(await readFile(untouched,'utf8'),source,'other hardlinked installations must remain unmodified');
   await ensureNativeWorkbenchFrame(profile);await ensureNativeWorkbenchFrame(profile,{rollback:true});
   assert.equal(await readFile(join(pkg,'lib/client.js'),'utf8'),source);
@@ -56,7 +56,7 @@ test('packaged verification reads copied Resources bytes and refuses missing, ch
   await assert.rejects(verifyNativeWorkbenchFrame(packaged),/adapter is missing/);
   await writeFile(join(copied,'lib/client.js'),patchNativeWorkbenchFrame(source)+'\n');
   await assert.rejects(verifyNativeWorkbenchFrame(packaged),/unsupported packaged runtime bytes/);
-  assert.equal((await verifyNativeWorkbenchFrame(sourceProfile)).sha256,'f7c22cfd56b2fffb29ff9bc1b2d20b1b798fdf9d1c58fc39b3316bb01808dfc5','unchanged source receipts cannot hide a changed installer copy');
+  assert.equal((await verifyNativeWorkbenchFrame(sourceProfile)).sha256,'3ad13874a43795fe1660ac474a23005e3e0071196ec5caed5b34b725d2b7119f','unchanged source receipts cannot hide a changed installer copy');
   await writeFile(join(copied,'package.json'),JSON.stringify({...manifest,version:'0.2.1-unknown'}));
   await assert.rejects(verifyNativeWorkbenchFrame(packaged),/version mismatch/);
  }finally{await rm(directory,{recursive:true,force:true});}

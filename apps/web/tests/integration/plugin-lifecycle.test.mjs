@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import * as probe from '../../../../packages/bundle/dist/probe.js';
 
 test('real bundle plugin releases its effect and supports a fresh installation', async () => {
@@ -13,6 +14,7 @@ test('real bundle plugin releases its effect and supports a fresh installation',
     ctx.provide('attachments', {});
     ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
     await ctx.plugin(Tools);
+    ctx.tools.setRoot(new NativeToolRegistry());
     await ctx.plugin(SkillRegistry);
     const first = await ctx.plugin(probe);
     const effectCount = first.getEffects().length;

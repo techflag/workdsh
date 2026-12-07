@@ -14,7 +14,7 @@ const load=name=>import(pathToFileURL(runtime.resolve(name)).href);
 const {Context}=await load('@deepseek-ai/cordis');const {default:Storage}=await load('@deepseek-ai/dsh-storage');
 const JsonStorage=await load('@deepseek-ai/dsh-storage-json');const StorageDomain=await load('@deepseek-ai/dsh-storage-domain');
 const nativeLoad=name=>import(pathToFileURL(web.resolve(name)).href);
-const [Agents,AgentLoop,Sessions,Projections,SystemPrompt,Tools,Llm]=await Promise.all(['dsh-agent','dsh-agent-loop','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-llm'].map(name=>nativeLoad('@deepseek-ai/'+name)));
+const [Agents,AgentLoop,Sessions,SessionStore,SessionData,Projections,SystemPrompt,Tools,NativeTools,Llm]=await Promise.all(['dsh-agent','dsh-agent-loop','dsh-session','dsh-session-store','dsh-session-data-persisted','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-registry-native','dsh-llm'].map(name=>nativeLoad('@deepseek-ai/'+name)));
 const actor={principalId:'member.a',organizationId:'org',requestId:'quality-ai-test',resolvedBy:'trusted-fixture'};
 const compiled=await build({stdin:{contents:"export * from './ai-tools';export * from './run-service';export * from './analysis-run';export * from './analysis-executor';export * from './record-rpc';export {LibraryManager} from '../../../library/src/services/library-manager';",resolveDir:fileURLToPath(new URL('../src/runtime/',import.meta.url)),loader:'ts'},bundle:true,platform:'node',format:'esm',write:false,
  alias:{'workdsh-contracts':fileURLToPath(new URL('../../../contracts/src/index.ts',import.meta.url))},plugins:[{name:'shared-published-runtime',setup(b){
@@ -32,9 +32,9 @@ async function fixture(t,{rows,fault,filter,decisions,actualWorker=false,nativeA
   f.ctx=new Context();await f.ctx.plugin(Storage);await f.ctx.plugin(JsonStorage,{root:join(root,'storage')});await f.ctx.plugin(StorageDomain,{backend:'json'});await f.ctx.plugin(source.LibraryManager,{root:join(root,'library')});f.library=f.ctx.workdshLibrary;
   f.ctx.provide('workdshAccess',{sessionOwner(){return state.owner;}});
   if(nativeAgent){
-   for(const module of [SystemPrompt,Tools,Llm,Sessions,Agents,Projections])await f.ctx.plugin(module.default);
+   for(const module of [SystemPrompt,Tools,NativeTools,Llm,SessionStore,SessionData,Projections,Agents])await f.ctx.plugin(module.default??module);
    await f.ctx.plugin(AgentLoop.default,{agents:[]});
-   f.agentHandle=await f.ctx.agents.create({sessionId:Sessions.SessionId(f.sessionId),meta:{cwd:root}});f.agent=f.agentHandle.agent;
+   f.agentHandle=await f.ctx.agents.create({sessionId:Sessions.SessionId(f.sessionId),meta:{cwd:root},agentOptions:{provider:'fixture',model:'fixture'}});f.agent=f.agentHandle.agent;
   }
   const storage=proxy(f.ctx.storageDomain,{open:async spec=>{
    const domain=await f.ctx.storageDomain.open(spec);if(!spec.name.startsWith('workdsh_quality_ai_'))return domain;

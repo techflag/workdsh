@@ -12,7 +12,7 @@ const modules=fileURLToPath(new URL('../../../../apps/web/node_modules',import.m
 async function candidate(body,change={}){
  const directory=await mkdtemp(join(tmpdir(),'workdsh-startup-test-'));
  await mkdir(join(directory,'dist'));await symlink(modules,join(directory,'node_modules'),'dir');
- await writeFile(join(directory,'package.json'),JSON.stringify({name:'startup-test',version:'1.0.0',type:'module',exports:{'.':{default:'./dist/index.js'}},peerDependencies:{'@deepseek-ai/cordis':'4.0.5'},workdsh:{workbench:{id:'probe'}},...change}));
+ await writeFile(join(directory,'package.json'),JSON.stringify({name:'startup-test',version:'1.0.0',type:'module',exports:{'.':{default:'./dist/index.js'}},peerDependencies:{'@deepseek-ai/cordis':'4.2.0-alpha.3'},workdsh:{workbench:{id:'probe'}},...change}));
  await writeFile(join(directory,'dist/index.js'),body);
  return {directory,close:()=>rm(directory,{recursive:true,force:true})};
 }
@@ -45,7 +45,7 @@ test('npm prepack blocks a candidate archive when the shared startup check fails
  const f=await candidate('export function apply(){throw Error("startup failure");}');
  try{
   const runner=fileURLToPath(new URL('../scripts/check-startup.mjs',import.meta.url));
-  await writeFile(join(f.directory,'package.json'),JSON.stringify({name:'startup-test',version:'1.0.0',type:'module',exports:{'.':{default:'./dist/index.js'}},peerDependencies:{'@deepseek-ai/cordis':'4.0.5'},scripts:{prepack:`node "${runner}" .`},workdsh:{workbench:{id:'probe'}}}));
+  await writeFile(join(f.directory,'package.json'),JSON.stringify({name:'startup-test',version:'1.0.0',type:'module',exports:{'.':{default:'./dist/index.js'}},peerDependencies:{'@deepseek-ai/cordis':'4.2.0-alpha.3'},scripts:{prepack:`node "${runner}" .`},workdsh:{workbench:{id:'probe'}}}));
   const result=spawnSync('npm',['pack','--offline','--json'],{cwd:f.directory,env:{...process.env,PATH:dirname(process.execPath)+':'+process.env.PATH},encoding:'utf8',timeout:15000});
   assert.notEqual(result.status,0);assert.equal((await readdir(f.directory)).some(name=>name.endsWith('.tgz')),false);assert.match(result.stdout+result.stderr,/startup-lifecycle-failed/);
  }finally{await f.close();}
@@ -53,7 +53,7 @@ test('npm prepack blocks a candidate archive when the shared startup check fails
 
 test('a resolvable runtime package with the wrong version cannot pass startup validation',async()=>{
  const f=await candidate('export function apply(){}',{peerDependencies:{'@deepseek-ai/cordis':'^99.0.0'}});
- try{const result=await checkWorkbenchStartup(f.directory);assert.equal(result.status,'failed');assert.equal(result.errorCode,'workbench/startup-dependency-version-mismatch');assert.deepEqual(result.dependencyMismatches,[{packageName:'@deepseek-ai/cordis',requested:'^99.0.0',actual:'4.0.5'}]);}finally{await f.close();}
+ try{const result=await checkWorkbenchStartup(f.directory);assert.equal(result.status,'failed');assert.equal(result.errorCode,'workbench/startup-dependency-version-mismatch');assert.deepEqual(result.dependencyMismatches,[{packageName:'@deepseek-ai/cordis',requested:'^99.0.0',actual:'4.2.0-alpha.3'}]);}finally{await f.close();}
 });
 
 test('unsupported dependency specifications never echo embedded credentials',async()=>{
@@ -62,12 +62,12 @@ test('unsupported dependency specifications never echo embedded credentials',asy
 });
 
 test('an absent explicitly optional peer does not fail an otherwise complete Host lifecycle',async()=>{
- const f=await candidate(`export const inject=['workdshWorkbenchRegistration'];export async function apply(ctx){${register}}`,{peerDependencies:{'@deepseek-ai/cordis':'4.0.5','workdsh-absent-optional-probe':'^1.0.0'},peerDependenciesMeta:{'workdsh-absent-optional-probe':{optional:true}}});
+ const f=await candidate(`export const inject=['workdshWorkbenchRegistration'];export async function apply(ctx){${register}}`,{peerDependencies:{'@deepseek-ai/cordis':'4.2.0-alpha.3','workdsh-absent-optional-probe':'^1.0.0'},peerDependenciesMeta:{'workdsh-absent-optional-probe':{optional:true}}});
  try{assert.equal((await checkWorkbenchStartup(f.directory)).status,'passed');}finally{await f.close();}
 });
 
 async function anchoredCandidate(body,change={}){
- const fixture=await candidate(body,{peerDependencies:{'@deepseek-ai/cordis':'4.0.5','workdsh-plugin-workbenches':'^3.0.0-alpha.7'},...change});
+ const fixture=await candidate(body,{peerDependencies:{'@deepseek-ai/cordis':'4.2.0-alpha.3','workdsh-plugin-workbenches':'^3.0.0-alpha.7'},...change});
  const installation=await mkdtemp(join(tmpdir(),'workdsh-startup-installation-'));
  await rm(join(fixture.directory,'node_modules'));
  const sdk=fileURLToPath(new URL('..',import.meta.url)),require=createRequire(join(sdk,'package.json'));
@@ -86,12 +86,12 @@ test('a Desktop source without node_modules verifies declared host peers through
 test('the installation anchor cannot hide missing business dependencies, even when installed in the Host',async()=>{
  const fixture=await anchoredCandidate('export function apply(){}',{dependencies:{zod:'4.4.3'}});
  try{const result=await checkWorkbenchStartup(fixture.directory);assert.equal(result.errorCode,'workbench/startup-missing-dependencies');assert.deepEqual(result.missingDependencies,['zod']);}finally{await fixture.close();}
- const direct=await anchoredCandidate('export function apply(){}',{dependencies:{'@deepseek-ai/cordis':'4.0.5'}});
+ const direct=await anchoredCandidate('export function apply(){}',{dependencies:{'@deepseek-ai/cordis':'4.2.0-alpha.3'}});
  try{const result=await checkWorkbenchStartup(direct.directory);assert.deepEqual(result.missingDependencies,['@deepseek-ai/cordis']);}finally{await direct.close();}
 });
 test('anchored host peers must satisfy the candidate declaration',async()=>{
  const fixture=await anchoredCandidate('export function apply(){}',{peerDependencies:{'@deepseek-ai/cordis':'^99.0.0'}});
- try{const result=await checkWorkbenchStartup(fixture.directory);assert.equal(result.errorCode,'workbench/startup-dependency-version-mismatch');assert.equal(result.dependencyMismatches[0].actual,'4.0.5');}finally{await fixture.close();}
+ try{const result=await checkWorkbenchStartup(fixture.directory);assert.equal(result.errorCode,'workbench/startup-dependency-version-mismatch');assert.equal(result.dependencyMismatches[0].actual,'4.2.0-alpha.3');}finally{await fixture.close();}
 });
 test('real candidate bare imports still fail under native Node rather than using a manufactured module loader',async()=>{
  const fixture=await anchoredCandidate(`import {Context} from '@deepseek-ai/cordis';export const inject=['workdshWorkbenchRegistration'];export async function apply(ctx){${register}if(!Context)throw Error();}`);

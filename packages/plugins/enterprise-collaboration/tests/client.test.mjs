@@ -4,6 +4,7 @@ import { after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { Context } from '@deepseek-ai/cordis';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import * as Plugin from '../dist/index.js';
 import { enterpriseMemberCollaboration } from '../dist/member.js';
 
@@ -75,10 +76,15 @@ async function instance(member, memberToken) {
   ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
   ctx.provide('workdshIdentity', { async resolve() { return { principalId: member, organizationId: 'org' }; } });
   await ctx.plugin(Tools);
+  ctx.tools.setRoot(new NativeToolRegistry());
   const fiber = await ctx.plugin(enterpriseMemberCollaboration(adminUrl, async () => `Bearer ${memberToken}`));
   async function call(name, args = {}, callId = randomUUID()) {
-    return ctx.tools.execute({ name, arguments: args, callId,
-      agent: { id: `session-${member}` }, signal: new AbortController().signal });
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+      agent: { id: `session-${member}` },
+      signal: new AbortController().signal,
+    });
+    return batch.results[0].result;
   }
   return { ctx, fiber, call, route: request => route.fetch(request) };
 }
@@ -97,6 +103,7 @@ test('handoff plugin waits for enterprise identity instead of exposing unusable 
     ctx.provide('connection', { fetch: { register() { return () => {}; } } });
     ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
     await ctx.plugin(Tools);
+    ctx.tools.setRoot(new NativeToolRegistry());
     const fiber = ctx.plugin(Plugin, { adminUrl, memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}` });
     assert.equal(fiber.state, 0, 'missing required identity keeps Fiber PENDING');
     assert.equal(ctx.tools.get('workdsh_collaboration_send'), undefined);
@@ -115,6 +122,7 @@ test('invalid collaboration service origin leaves Fiber FAILED with no registere
     ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
     ctx.provide('workdshIdentity', { async resolve() { return { principalId: a, organizationId: 'org' }; } });
     await ctx.plugin(Tools);
+    ctx.tools.setRoot(new NativeToolRegistry());
     const fiber = ctx.plugin(Plugin, {
       adminUrl: 'http://example.com', memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}`,
     });
@@ -131,7 +139,7 @@ test('two isolated official tool registries hand off to a real member inbox and 
   const second = await instance(b, [...tokens.keys()][1]);
   try {
     for (const ctx of [first.ctx, second.ctx]) {
-      const names = ctx.tools.schemas({ id: 'session' }).map(t => t.name);
+      const names = ctx.tools.getAll({ id: 'session' }).map(t => t.name);
       for (const name of ['workdsh_collaboration_colleagues', 'workdsh_collaboration_send', 'workdsh_collaboration_inbox',
         'workdsh_collaboration_sent', 'workdsh_collaboration_complete', 'workdsh_collaboration_thread',
         'workdsh_collaboration_reply']) assert.ok(names.includes(name), name);
@@ -189,9 +197,13 @@ test('a mismatched DSH principal cannot call the member service', async () => {
   ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
   ctx.provide('workdshIdentity', { async resolve() { return { principalId: b, organizationId: 'org' }; } });
   await ctx.plugin(Tools);
+  ctx.tools.setRoot(new NativeToolRegistry());
   const fiber = await ctx.plugin(Plugin, { adminUrl, memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}` });
-  const result = await ctx.tools.execute({ name: 'workdsh_collaboration_colleagues', arguments: {}, callId: 'mismatch',
-    agent: { id: 'session-mismatch' }, signal: new AbortController().signal });
+  const result = (await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id: 'mismatch', name: 'workdsh_collaboration_colleagues', arguments: '{}' }],
+    agent: { id: 'session-mismatch' },
+    signal: new AbortController().signal,
+  })).results[0].result;
   assert.equal(result.isError, true);
   await fiber.dispose(); await ctx.fiber.dispose();
 });

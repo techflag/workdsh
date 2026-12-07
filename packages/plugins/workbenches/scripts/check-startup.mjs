@@ -78,7 +78,7 @@ async function worker(directory,home){
   const hostSha256=createHash('sha256').update(await readFile(path)).digest('hex');
   const cordisRequire=resolvers.get('@deepseek-ai/cordis')??require;
   const cordisVersion=JSON.parse(await readFile(cordisRequire.resolve('@deepseek-ai/cordis/package.json'),'utf8')).version;
-  if(cordisVersion!=='4.0.5')throw Error('workbench/startup-unsupported-cordis');
+  if(cordisVersion!=='4.2.0-alpha.3')throw Error('workbench/startup-unsupported-cordis');
   const {Context}=await import(pathToFileURL(cordisRequire.resolve('@deepseek-ai/cordis')).href);
   ctx=new Context();let registered=false;
   ctx.provide('workdshWorkbenchRegistration',{async registerManaged(caller,declaration,page){
@@ -107,7 +107,7 @@ async function worker(directory,home){
    if(current.length===fibers.length&&current.every((fiber,i)=>fiber===fibers[i]))break;
    if(pass===63)throw Error('workbench/startup-unstable-lifecycle');
   }
-  // Cordis 4.0.5 FiberState ACTIVE=2. Check dependency-pending children rather
+  // Cordis 4.2.0-alpha.3 FiberState ACTIVE=2. Check dependency-pending children rather
   // than manufacturing the services the application forgot to declare/provide.
   const incomplete=fibers.filter(fiber=>fiber.state!==2);
   if(incomplete.length)return {status:'failed',stage,errorCode:'workbench/startup-incomplete-lifecycle',missingServices:[...new Set(incomplete.flatMap(fiber=>Object.keys(fiber.inject).filter(name=>!fiber.ctx.get(name))))],testProviders:providers};

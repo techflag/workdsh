@@ -2,13 +2,14 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import type { EnterpriseService, EnterpriseRequest, IdentityResolutionContext, IdentityService } from 'workdsh-contracts';
 import type {} from '@deepseek-ai/dsh-client-connection';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
+import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
 import { EnterpriseMemberIdentity } from './member-identity.js';
 import { DesktopAuthority, type EnterpriseDesktopConfig } from './desktop-authority.js';
 import { DesktopBodySync, observeDesktopSessions } from './desktop-body-sync.js';
 export type { EnterpriseDesktopConfig } from './desktop-authority.js';
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshIdentity: IdentityService; workdshEnterprise: EnterpriseService } }
-type SessionAccess = { inspect: Context['sessionController']['inspect'] };
+type SessionAccess = { inspect(id: SessionId, signal?: AbortSignal): Promise<{ readonly meta: SessionHeader; readonly events: readonly SessionEvent[] }> };
 
 /** Explicit enterprise Desktop composition. It cannot authenticate as a personal identity. */
 export default class EnterpriseDesktopIdentity extends Service implements IdentityService {

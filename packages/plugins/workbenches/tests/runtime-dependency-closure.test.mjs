@@ -13,6 +13,7 @@ const sdkRequire = createRequire(join(sdkDirectory, 'package.json'));
 const webRequire = createRequire(join(repository, 'apps/web/package.json'));
 const officialRequire = createRequire(await realpath(webRequire.resolve('@deepseek-ai/dsh/package.json')));
 const ts = webRequire('typescript');
+const semver = sdkRequire('semver');
 const {build} = webRequire('esbuild');
 const required = {...sdk.dependencies, ...Object.fromEntries(Object.entries(sdk.peerDependencies ?? {})
   .filter(([name]) => sdk.peerDependenciesMeta?.[name]?.optional !== true))};
@@ -64,7 +65,7 @@ async function isolatedProfile(directory, omitted = []) {
       catch { manifest = officialRequire.resolve(`${name}/package.json`); }
       target = dirname(await realpath(manifest));
       const installed = JSON.parse(await readFile(join(target, 'package.json'), 'utf8'));
-      assert.equal(installed.version, required[name], `fixture must use the exact declared ${name}`);
+      assert.ok(semver.satisfies(installed.version, required[name], { includePrerelease: true }), `fixture must satisfy declared ${name}: ${installed.version} vs ${required[name]}`);
     }
     const link = join(directory, 'node_modules', name);
     await mkdir(dirname(link), {recursive: true});

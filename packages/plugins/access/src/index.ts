@@ -6,7 +6,7 @@ import type {
   SessionCreateValue,
 } from '@deepseek-ai/dsh-api-session-controller';
 import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain';
-import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
 import type { PreToolDecision, ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
 import {
@@ -387,6 +387,69 @@ export interface ToolAccessBridgeConfig {
   readonly autoBindFixedMemberSessions?: boolean;
 }
 
+export interface SessionInspectionSnapshot {
+  readonly meta: SessionHeader;
+  readonly events: readonly SessionEvent[];
+}
+
+async function inspectNativeSession(ctx: Context, sessionId: SessionId, signal?: AbortSignal): Promise<SessionInspectionSnapshot> {
+  signal?.throwIfAborted();
+  const legacy = ctx.get('sessionController') as { inspect?: (id: SessionId, sig?: AbortSignal) => Promise<SessionInspectionSnapshot> } | undefined;
+  if (typeof legacy?.inspect === 'function') return legacy.inspect(sessionId, signal);
+  const query = ctx.get('sessionQuery') as {
+    observeSession?: (id: SessionId, options?: { signal?: AbortSignal; projectionMode?: 'none' | 'all' }) => Promise<{
+      header: SessionHeader;
+      events: readonly SessionEvent[];
+      [Symbol.dispose](): void;
+    }>;
+  } | undefined;
+  if (typeof query?.observeSession === 'function') {
+    let observation;
+    try {
+      observation = await query.observeSession(sessionId, { signal, projectionMode: 'none' });
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+      if (code === 'SESSION_QUERY_SESSION_NOT_FOUND') throw new ApiSessionNotFound(`session "${String(sessionId)}" not found`);
+      if (signal?.aborted || code === 'SESSION_QUERY_ABORTED') throw signal?.reason ?? error;
+      throw error;
+    }
+    try {
+      signal?.throwIfAborted();
+      return { meta: { ...observation.header }, events: [...observation.events] };
+    } finally {
+      observation[Symbol.dispose]();
+    }
+  }
+  const live = (ctx.get('sessions') as { get?: (id: SessionId) => { header: SessionHeader; snapshotEvents(): readonly SessionEvent[] } | undefined } | undefined)?.get?.(sessionId);
+  if (live) return { meta: { ...live.header }, events: [...live.snapshotEvents()] };
+  const persistence = ctx.get('sessionPersistence') as {
+    open?: (id: SessionId, access: 'read', options?: { signal?: AbortSignal }) => Promise<{
+      header: SessionHeader;
+      read(offset?: number, length?: number, options?: { signal?: AbortSignal }): Promise<{ events: readonly SessionEvent[] }>;
+      close(): Promise<void>;
+    }>;
+  } | undefined;
+  if (typeof persistence?.open === 'function') {
+    let handle;
+    try {
+      handle = await persistence.open(sessionId, 'read', { signal });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') {
+        throw new ApiSessionNotFound(`session "${String(sessionId)}" not found`);
+      }
+      throw error;
+    }
+    try {
+      const slice = await handle.read(undefined, undefined, { signal });
+      signal?.throwIfAborted();
+      return { meta: { ...handle.header }, events: [...slice.events] };
+    } finally {
+      await handle.close();
+    }
+  }
+  throw new Error('session/inspector-unavailable');
+}
+
 export interface SessionAccessBridgeConfig {
   readonly runtimeId?: string;
   readonly isolation?: RuntimeBindingRequest['isolation'];
@@ -413,7 +476,7 @@ export class SessionAccessBridge extends Service {
     if (request.sessionId !== undefined && !this.ctx.workdshAccess.sessionOwner(String(sessionId))) {
       let exists = false;
       try {
-        await this.ctx.sessionController.inspect(sessionId, signal);
+        await inspectNativeSession(this.ctx, sessionId, signal);
         exists = true;
       } catch (error) {
         if (!(error instanceof ApiSessionNotFound) && !hasErrorCode(error, 'session/not-found')) throw error;
@@ -445,7 +508,7 @@ export class SessionAccessBridge extends Service {
   }
 
   /** Private enterprise Session reads never inherit admin or material-sharing grants. */
-  async inspect(sessionId: SessionId, signal?: AbortSignal): Promise<Awaited<ReturnType<Context['sessionController']['inspect']>>> {
+  async inspect(sessionId: SessionId, signal?: AbortSignal): Promise<SessionInspectionSnapshot> {
     signal?.throwIfAborted();
     const actor = await this.ctx.workdshIdentity.resolve({ sessionId: String(sessionId) }, signal);
     const personal = this.ctx.workdshIdentity.profile().organization.kind === 'personal';
@@ -453,7 +516,7 @@ export class SessionAccessBridge extends Service {
     if (!personal && !(unbound && this.canBindFixedMemberSession(actor))) {
       this.assertPrivateSessionOwner(actor, String(sessionId));
     }
-    const result = await this.ctx.sessionController.inspect(sessionId, signal);
+    const result = await inspectNativeSession(this.ctx, sessionId, signal);
     signal?.throwIfAborted();
     if (!personal) {
       const current = await this.ctx.workdshIdentity.resolve({ sessionId: String(sessionId) }, signal);

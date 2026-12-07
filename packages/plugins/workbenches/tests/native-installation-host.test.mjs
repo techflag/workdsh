@@ -128,7 +128,7 @@ async function fixture() {
   async function mount() {
     storageContext = await bootStorage(storageRoot);
     archives = await WorkbenchInstallationArchives.open(storageContext.storageDomain, target.installationId, directory);
-    const nativeApi=await mountNativeWorkbenchInstallationHost(ctx, directory, development, requirements, archives, () => true, '4.0.5');
+    const nativeApi=await mountNativeWorkbenchInstallationHost(ctx, directory, development, requirements, archives, () => true, '4.2.0-alpha.3');
     api=await mountWorkbenchDevelopmentTimingHost(ctx,directory,development,requirements,nativeApi);
   }
   await mount();

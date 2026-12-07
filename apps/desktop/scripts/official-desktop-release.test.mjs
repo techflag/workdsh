@@ -77,13 +77,13 @@ test('Intel tools retain their exact official archive version while npm Host/Cli
   const directory=mkdtempSync(join(tmpdir(),'workdsh-intel-source-'))
   try{
     const target='mac-x64',artifact=officialDesktopArtifact(target)
-    assert.equal(lock.version,'0.2.1-rc.5');assert.equal(artifact.version,'0.2.1-rc.4')
+    assert.equal(lock.version,'0.2.3-alpha.4');assert.equal(artifact.version,'0.2.1-rc.4')
     const original=JSON.stringify({desktopVersion:artifact.version,platform:'darwin',arch:'x64',...lock.primaryRuntime,payloadDigest:'b'.repeat(64)})+'\n'
     writeFileSync(join(directory,'runtime.json'),original)
     const receipt=writeOfficialRuntimeProvenance(directory,target)
     assert.deepEqual(createOfficialRuntimeProvenance(new TextEncoder().encode(original),target),receipt)
     assert.equal(readFileSync(join(directory,'runtime.json'),'utf8'),original,'official runtime.json is never relabelled')
-    assert.equal(receipt.npmDshVersion,'0.2.1-rc.5');assert.deepEqual(receipt.artifact,artifact)
+    assert.equal(receipt.npmDshVersion,'0.2.3-alpha.4');assert.deepEqual(receipt.artifact,artifact)
     assert.deepEqual(verifyOfficialRuntimeProvenance(directory,target),receipt)
     for(const key of ['version','url','sha512','size']){
       writeFileSync(join(directory,OFFICIAL_PROVENANCE_FILE),JSON.stringify({...receipt,artifact:{...artifact,[key]:key==='size'?artifact.size+1:'tampered'}}))

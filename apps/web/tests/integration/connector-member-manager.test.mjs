@@ -26,7 +26,7 @@ test('fixed-member connectors authorize native empty Sessions and deny foreign o
  const own={id:'a-session',ctx:{tools:{restrict(){return()=>{};}}}};
  const foreign={id:'b-session',get ctx(){foreignTouches++;throw Error('Foreign Agent touched');}};
  try {
-  ctx.provide('tools',{schemas:()=>[]});ctx.provide('mcpResources',{});ctx.provide('credentials',{});
+  ctx.provide('tools',{getAll:()=>[]});ctx.provide('mcpResources',{});ctx.provide('credentials',{});
   ctx.provide('agents',{list:()=>[own,foreign],get:id=>id===own.id?own:foreign});
   await ctx.plugin(Storage);await ctx.plugin(JsonStorage,{root});await ctx.plugin(Domain,{backend:'json'});
   ctx.provide('workdshIdentity', {
@@ -56,6 +56,7 @@ test('fixed-member connectors authorize native empty Sessions and deny foreign o
 
 test('resource inspection without a selected Agent does not fabricate a tool caller',async()=>{
  const {default:Tools}=await import('@deepseek-ai/dsh-tools');
+ const {NativeToolRegistry}=await import('@deepseek-ai/dsh-tools/pipeline');
  const {default:McpResources}=await import('@deepseek-ai/dsh-mcp-resources');
  const {fileURLToPath}=await import('node:url');
  const root=await mkdtemp(join(tmpdir(),'mcp-resource-denial-'));const ctx=new Context();
@@ -63,7 +64,7 @@ test('resource inspection without a selected Agent does not fabricate a tool cal
   ctx.provide('systemPrompt',{tools(){},section(){},getSectionOrder(){return 0;}});
   ctx.provide('agents',{list:()=>[],get:()=>undefined});ctx.provide('credentials',{});
   await ctx.plugin(Storage);await ctx.plugin(JsonStorage,{root});await ctx.plugin(Domain,{backend:'json'});
-  await ctx.plugin(Tools);await ctx.plugin(McpResources);
+  await ctx.plugin(Tools);ctx.tools.setRoot(new NativeToolRegistry());await ctx.plugin(McpResources);
   let resourceProbes=0;ctx.on('tools/pre-execute',async(exec,next)=>{if(exec.name.startsWith('list_mcp_'))resourceProbes++;return next();});
   ctx.provide('workdshSessionAccess',{async inspect(){throw Error('No selected Session');}});
   await ctx.plugin(ConnectorManager,{seedExample:false});

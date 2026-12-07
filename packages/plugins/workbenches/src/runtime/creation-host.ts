@@ -17,6 +17,7 @@ import {handleWorkbenchCreationRequest} from './creation-rpc.js';
 import {defineTool,type ToolRunContext} from '@deepseek-ai/dsh-tools';
 import {confirmCreationDevelopment} from './creation-development.js';
 import {resumeWorkbenchCreationSession} from './resume-creation-session.js';
+import {inspectNativeSessionLike,type NativeSessionInspectFn} from './session-inspect.js';
 
 export const workbenchCreationPath='/api/workdsh-workbench-creation';
 export async function mountWorkbenchCreationHost(ctx:Context,authoring:Awaited<ReturnType<typeof mountProfileWorkbenchAuthoringHost>>){
@@ -28,7 +29,8 @@ export async function mountWorkbenchCreationHost(ctx:Context,authoring:Awaited<R
   const captured={name:profile.name,dir:profile.dir,home:profile.home};
   const target=await createProfileWorkbenchTarget(ctx);
   const source=createProfileWorkbenchDevelopmentSourceVerifier(ctx);
-  const protectedSessions=ctx.get('workdshSessionAccess') as {create(request:Parameters<Context['sessionController']['create']>[0],signal?:AbortSignal):ReturnType<Context['sessionController']['create']>;inspect:Context['sessionController']['inspect']}|undefined;
+  const protectedSessions=ctx.get('workdshSessionAccess') as {create(request:Parameters<Context['sessionController']['create']>[0],signal?:AbortSignal):ReturnType<Context['sessionController']['create']>;inspect:NativeSessionInspectFn}|undefined;
+  const inspectSession:NativeSessionInspectFn=(sessionId,sig)=>protectedSessions?protectedSessions.inspect(sessionId,sig):inspectNativeSessionLike(ctx,String(sessionId),sig);
   const sessionAuthority=async(actor:import('workdsh-contracts').ActorContext,id:string,signal?:AbortSignal)=>{
     signal?.throwIfAborted();ctx.fiber.assertActive();
     const actual=await identity.resolve({sessionId:id},signal),owner=access.sessionOwner(id);
@@ -57,10 +59,9 @@ export async function mountWorkbenchCreationHost(ctx:Context,authoring:Awaited<R
       const owner=access.sessionOwner(id);
       if(owner&&(owner.ownerPrincipalId!==actor.principalId||owner.organizationId!==actor.organizationId))throw Error('workbench/creation-access-denied');
       if(row.sessionId){
-        const inspector=protectedSessions??ctx.sessionController;
         return resumeWorkbenchCreationSession(actor,row.sessionId,id,directory,{
-          authorize:sessionAuthority,inspect:(sessionId,signal)=>inspector.inspect(sessionId,signal),
-          projections:(request,signal)=>ctx.sessionController.projections(request,signal),
+          authorize:sessionAuthority,inspect:(sessionId,sig)=>inspectSession(sessionId,sig),
+          projections:(request,sig)=>ctx.sessionController.projections(request,sig),
         },check,signal);
       }
       const {workspace,created}=await ctx.workspaceController.create({path:directory});check();
@@ -70,7 +71,7 @@ export async function mountWorkbenchCreationHost(ctx:Context,authoring:Awaited<R
       if(String(native.sessionId)!==id||native.agentPreset!=='cordis')throw Error('workbench/development-creator-required');
       if(!access.sessionOwner(id)&&identity.profile().organization.kind==='personal')await access.bindSession(actor,{sessionId:id},signal);
       await sessionAuthority(actor,id,signal);check();
-      const inspected=await (protectedSessions??ctx.sessionController).inspect(id as never);check();
+      const inspected=await inspectSession(id as never,signal);check();
       if(!inspected.meta.cwd||await realpath(inspected.meta.cwd)!==directory)throw Error('workbench/session-workspace-mismatch');
       return id;
     },

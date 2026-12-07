@@ -7,7 +7,7 @@ import { QualityCsvImporter } from './runtime/csv-import.js';
 import { QualityXlsxImporter } from './runtime/xlsx-import.js';
 export const name = 'workdsh-quality-analysis';
 export const inject = ['storageDomain','workdshIdentity','connection','workdshWorkbenchRegistration','workdshLibrary','tools','agents','workdshAccess','sessionController','workspaceController','workspaceRegistry'];
-export const descriptor: WorkbenchDescriptor = {id:'workdsh.quality-analysis',title:'质量分析',description:'检验数据、缺陷分析和可追溯报告',protocolVersion:'1.0',layout:'full-page',hostCompatibility:{sdk:'^1.0.0',harness:'0.2.1-rc.5'},capabilities:[]};
+export const descriptor: WorkbenchDescriptor = {id:'workdsh.quality-analysis',title:'质量分析',description:'检验数据、缺陷分析和可追溯报告',protocolVersion:'1.0',layout:'full-page',hostCompatibility:{sdk:'^1.0.0',harness:'0.2.3-alpha.4'},capabilities:[]};
 export async function apply(ctx:Context) {
  const artifacts = new QualityArtifactExecutor(new URL('./artifact-worker.js',import.meta.url));
  const analysis = new QualityAnalysisExecutor(new URL('./analysis-worker.js',import.meta.url));

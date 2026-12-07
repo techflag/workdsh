@@ -22,8 +22,11 @@ test('real Playwright MCP navigation appears in its Session sidebar frame', { sk
   const { default: Browser } = await load('@deepseek-ai/dsh-experimental-browser-use-playwright-mcp').then(module => ({ default: module }));
   const { default: SystemPrompt } = await load('@deepseek-ai/dsh-system-prompt');
   const { default: Tools } = await load('@deepseek-ai/dsh-tools');
+  const NativeTools = await load('@deepseek-ai/dsh-tool-registry-native');
   const { default: Llm, ToolCallId } = await load('@deepseek-ai/dsh-llm');
-  const { default: Sessions, SessionId } = await load('@deepseek-ai/dsh-session');
+  const { SessionId } = await load('@deepseek-ai/dsh-session');
+  const { default: SessionStore } = await load('@deepseek-ai/dsh-session-store');
+  const { default: SessionData } = await load('@deepseek-ai/dsh-session-data-persisted');
   const { default: Agents } = await load('@deepseek-ai/dsh-agent');
   const { default: AgentLoop } = await load('@deepseek-ai/dsh-agent-loop');
   const { default: Projections } = await load('@deepseek-ai/dsh-session-projection');
@@ -42,8 +45,8 @@ test('real Playwright MCP navigation appears in its Session sidebar frame', { sk
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const modules = new Map([
-      ['browserUse', BrowserUse], ['prompt', SystemPrompt], ['tools', Tools], ['llm', Llm],
-      ['sessions', Sessions], ['agents', Agents], ['loop', AgentLoop], ['projections', Projections],
+      ['browserUse', BrowserUse], ['prompt', SystemPrompt], ['tools', Tools], ['nativeTools', NativeTools], ['llm', Llm],
+      ['sessions', SessionStore], ['sessionData', SessionData], ['agents', Agents], ['loop', AgentLoop], ['projections', Projections],
       ['attachments', Attachments], ['browser', Browser],
     ]);
     const configPath = join(root, 'cordis.yml');
@@ -62,7 +65,8 @@ test('real Playwright MCP navigation appears in its Session sidebar frame', { sk
       effect: ctx.effect.bind(ctx), on: ctx.on.bind(ctx), tools: { async execute(call) {
         try {
           const response = await ctx.tools.execute(call);
-          screenshots.push({ keys: Object.keys(response), error: response.isError, content: response.content.map(block => block.type === 'text' ? block.text.slice(0, 300) : block.type) });
+          const first = response.results?.[0]?.result;
+          screenshots.push({ keys: Object.keys(response), error: first?.isError, content: (first?.content ?? []).map(block => block.type === 'text' ? block.text.slice(0, 300) : block.type) });
           return response;
         } catch (cause) {
           screenshots.push({ thrown: String(cause) });
@@ -75,7 +79,7 @@ test('real Playwright MCP navigation appears in its Session sidebar frame', { sk
     await owner.agent.whenIdle();
     await ctx.systemPrompt.assemble({ agent: owner.agent, scope: owner.agent, signal: new AbortController().signal });
     const url = `http://127.0.0.1:${server.address().port}/fixture`;
-    const result = await ctx.tools.execute({ agent: owner.agent, name: 'mcp__playwright-mcp__browser_navigate', arguments: { url }, callId: ToolCallId('navigate'), signal: AbortSignal.timeout(30_000) });
+    const result = (await ctx.tools.execute({ calls: [{ type: 'tool-call', id: ToolCallId('navigate'), name: 'mcp__playwright-mcp__browser_navigate', arguments: JSON.stringify({ url }) }], agent: owner.agent, signal: AbortSignal.timeout(30_000) })).results[0].result;
     assert.equal(result.isError, false, JSON.stringify(result.content));
     let frame;
     for (let i = 0; i < 100; i++) {
