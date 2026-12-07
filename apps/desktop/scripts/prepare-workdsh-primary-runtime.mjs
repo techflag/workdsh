@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { copyOfficialRuntime, prepareOfficialRelease } from './official-desktop-release.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
 import { ensureNativeWorkbenchFrame, verifyNativeWorkbenchFrame } from '../../../scripts/native-workbench-frame-patch.mjs'
+import { prepareBundledNodeNativeRuntime } from './bundled-node-native-runtime.mjs'
 import {verifyOfficialRuntimeProvenance} from './official-runtime-provenance.mjs'
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -53,4 +54,10 @@ const currentPatch = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '
 const previousOfficial = currentPatch.indexOf('# Official DeepSeek Harness Desktop workspace dependencies and Office skills.')
 const workdshPatch = previousOfficial === -1 ? currentPatch : currentPatch.slice(0, previousOfficial)
 writeFileSync(patchPath, (workdshPatch.trim() === '[]' ? '' : workdshPatch) + patch)
+prepareBundledNodeNativeRuntime(output, {
+  platform: process.platform,
+  hostArch: process.arch,
+  targetArch: target.split('-')[1],
+  label: 'Prepared',
+})
 console.log(`Prepared official DeepSeek Harness ${target} primary runtime at ${output}`)
